@@ -115,9 +115,10 @@ describe("FileLoader path matching", () => {
         const model = createModel();
         const resolvedContents: Record<string, string> = {};
 
-        await FileLoader.factory(createContext(files, model), async () => {
+        const context = createContext(files, model);
+        await FileLoader.factory(context, async () => {
             for (const file of ["m.moc3", ...textures]) {
-                resolvedContents[file] = await readObjectURL(settings.resolveURL(file));
+                resolvedContents[file] = await readObjectURL(context.source.resolveURL(file));
             }
         });
 

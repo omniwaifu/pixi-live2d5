@@ -60,32 +60,38 @@ export class SoundManager {
         return audio;
     }
 
-    /**
-     * Plays the sound.
-     * @param audio - An audio element.
-     * @return Promise that resolves when the audio is ready to play, rejects when error occurs.
-     */
-    static play(audio: HTMLAudioElement): Promise<void> {
-        return new Promise((resolve, reject) => {
-            // see https://developers.google.com/web/updates/2017/09/autoplay-policy-changes
-            audio.play()?.catch((e) => {
-                audio.dispatchEvent(new ErrorEvent("error", { error: e }));
-                reject(e);
-            });
+    private static pending = new WeakMap<HTMLAudioElement, () => void>();
 
-            if (audio.readyState === audio.HAVE_ENOUGH_DATA) {
+    /** Wait for preloading without starting playback. Disposal also releases the waiter. */
+    static waitUntilReady(audio: HTMLAudioElement): Promise<void> {
+        if (audio.readyState === audio.HAVE_ENOUGH_DATA || audio.error) return Promise.resolve();
+
+        return new Promise((resolve) => {
+            const finish = () => {
+                audio.removeEventListener("canplaythrough", finish);
+                this.pending.delete(audio);
                 resolve();
-            } else {
-                audio.addEventListener("canplaythrough", resolve as () => void);
-            }
+            };
+            this.pending.set(audio, finish);
+            audio.addEventListener("canplaythrough", finish);
         });
     }
 
-    /**
-     * Disposes an audio element and removes it from {@link audios}.
-     * @param audio - An audio element.
-     */
+    /** Start playback and propagate any browser playback error. */
+    static async play(audio: HTMLAudioElement): Promise<void> {
+        try {
+            await audio.play();
+        } catch (error) {
+            if (this.audios.includes(audio)) {
+                audio.dispatchEvent(new ErrorEvent("error", { error }));
+            }
+            throw error;
+        }
+    }
+
+    /** Disposes an audio element and removes it from {@link audios}. */
     static dispose(audio: HTMLAudioElement): void {
+        this.pending.get(audio)?.();
         audio.pause();
         audio.removeAttribute("src");
 

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
+import { installAssets } from "./install-assets.js";
 import { createHash } from "crypto";
 import JSZip from "jszip";
 import { dirname, resolve } from "path";
@@ -145,50 +146,7 @@ async function unzip(zipEntries, buffer) {
         });
     }
 
-    // Validate and extract every entry before changing any destination. Stage alongside each
-    // output so the final rename stays on the same filesystem, and roll back the whole set if a
-    // commit rename fails.
-    const token = `${process.pid}-${Date.now()}`;
-    const staged = extracted.map(({ outputFile, data }, index) => ({
-        outputFile,
-        data,
-        tempFile: `${outputFile}.tmp-${token}-${index}`,
-        backupFile: `${outputFile}.bak-${token}-${index}`,
-        hadOriginal: existsSync(outputFile),
-        committed: false,
-    }));
-
-    try {
-        for (const item of staged) {
-            mkdirSync(dirname(item.outputFile), { recursive: true });
-            writeFileSync(item.tempFile, item.data);
-        }
-
-        for (const item of staged) {
-            console.log("Extracting ", item.outputFile);
-            if (item.hadOriginal) renameSync(item.outputFile, item.backupFile);
-            renameSync(item.tempFile, item.outputFile);
-            item.committed = true;
-        }
-
-        for (const item of staged) {
-            if (item.hadOriginal) rmSync(item.backupFile, { force: true });
-        }
-    } catch (error) {
-        for (const item of [...staged].reverse()) {
-            if (item.committed) rmSync(item.outputFile, { force: true });
-            if (item.hadOriginal && existsSync(item.backupFile)) {
-                renameSync(item.backupFile, item.outputFile);
-            }
-        }
-
-        throw error;
-    } finally {
-        for (const item of staged) {
-            rmSync(item.tempFile, { force: true });
-            rmSync(item.backupFile, { force: true });
-        }
-    }
+    installAssets(extracted);
 }
 
 main().then();

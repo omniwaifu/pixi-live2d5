@@ -11,7 +11,7 @@ let startupRetries = 20;
  * @return Promise that resolves if the startup has succeeded, rejects if failed.
  */
 export function cubism5Ready(): Promise<void> {
-    if (CubismFramework.isStarted()) {
+    if (CubismFramework.isInitialized()) {
         return Promise.resolve();
     }
 
@@ -48,14 +48,17 @@ export function cubism5Ready(): Promise<void> {
  * Starts up Cubism 5 framework.
  */
 export function startUpCubism5(options?: Cubism5StartupOptions) {
-    options = Object.assign(
-        {
-            logFunction: console.log,
-            loggingLevel: config.cubism5.logLevel ?? LogLevel.LogLevel_Warning,
-        },
-        options,
-    );
-
-    CubismFramework.startUp(options as any);
+    // The host and separately bundled frameworks share a single Core. Each
+    // csmSetLogFunction call consumes another slot in its fixed-size WASM table.
+    // Starting without options preserves an existing handler.
+    if (Live2DCubismCore.Logging.csmGetLogFunction()) {
+        CubismFramework.startUp();
+    } else {
+        CubismFramework.startUp({
+            logFunction: options?.logFunction ?? console.log,
+            loggingLevel:
+                options?.loggingLevel ?? config.cubism5.logLevel ?? LogLevel.LogLevel_Warning,
+        });
+    }
     CubismFramework.initialize();
 }

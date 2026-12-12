@@ -19,7 +19,15 @@ export function resolveUrl(base: string, path: string): string {
         return new URL(path, base).toString();
     }
 
-    const resolved = new URL(path, new URL(base, DUMMY_ORIGIN));
+    // A synthetic root would clamp leading ".." segments. Give relative paths
+    // enough directory depth to preserve every traversal, then strip the padding.
+    const relative = !base.startsWith("/") && !path.startsWith("/");
+    const parts = relative ? [base, path].flatMap((value) => value.split(/[\\/]/)) : [];
+    const depth = parts.length;
+    let marker = "_";
+    while (parts.includes(marker)) marker += "_";
+    const origin = DUMMY_ORIGIN + "/" + (marker + "/").repeat(depth);
+    const resolved = new URL(path, new URL(base, origin));
     const resolvedPath = `${resolved.pathname}${resolved.search}${resolved.hash}`;
 
     if (base.startsWith("//") || path.startsWith("//")) {
@@ -30,7 +38,15 @@ export function resolveUrl(base: string, path: string): string {
         return resolvedPath;
     }
 
-    return resolvedPath.replace(/^\/+/, "");
+    const segments = resolved.pathname.slice(1).split("/");
+    let kept = 0;
+    while (kept < depth && segments[kept] === marker) kept++;
+    return (
+        "../".repeat(depth - kept) +
+        segments.slice(kept).join("/") +
+        resolved.search +
+        resolved.hash
+    );
 }
 
 /**

@@ -24,3 +24,6 @@ config.expressionFadingDuration = 500;
 // Configure this before the first Cubism 5 model is rendered.
 config.cubism5ShaderPath = "/cubism5/shaders/";
 ```
+
+Cubism Core shares one logging callback across the page. If the host has already registered one,
+`startUpCubism5()` preserves it. Set the Core logging options on the first startup.

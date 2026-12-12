@@ -9,10 +9,10 @@ import { fileURLToPath } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
-const packageName = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).name;
-const pixiVersion = JSON.parse(
-    readFileSync(join(repoRoot, "node_modules/pixi.js/package.json"), "utf8"),
-).version;
+const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+const packageName = manifest.name;
+// Exercise the advertised minimum even if the dev lockfile moves forward.
+const pixiVersion = manifest.peerDependencies["pixi.js"].replace(/^\^/, "");
 const tscPath = join(repoRoot, "node_modules/typescript/bin/tsc");
 // Cubism Core is a separately licensed prerequisite that consumers load themselves; it is not part of
 // the package, so the smoke tests preload the checkout's downloaded copy.
@@ -26,14 +26,24 @@ const entrypoints = [
     [`${packageName}/extra`, "HitAreaFrames", false],
 ];
 
-const consumerSource = `import { Live2DModel } from "${packageName}";
+const consumerSource = `import { Cubism5ModelSettings, type MotionManager, type ExpressionManager } from "${packageName}";
 import { Live2DModel as Cubism5Live2DModel } from "${packageName}/cubism5";
 import { HitAreaFrames } from "${packageName}/extra";
 
-const from: typeof Live2DModel.from = Cubism5Live2DModel.from;
+export function load(settings: Cubism5ModelSettings) {
+    return Cubism5Live2DModel.from(settings);
+}
+export function observe(motions: MotionManager<{ duration: number }>, expressions: ExpressionManager<{ name: string }>) {
+    motions.on("motionLoaded", (group, index, motion) => [group.toUpperCase(), index.toFixed(), motion.duration]);
+    expressions.on("expressionLoaded", (index, expression) => [index.toFixed(), expression.name]);
+    motions.on("motionLoadError", (group, index, error) => [group.toUpperCase(), index.toFixed(), error]);
+    expressions.on("expressionLoadError", (index, error) => [index.toFixed(), error]);
+    // @ts-expect-error the first argument is the group name
+    motions.on("motionLoaded", (group: number) => group);
+}
 const frames: HitAreaFrames = new HitAreaFrames();
 
-export { from, frames };
+export { frames };
 `;
 
 const smokeImports = {
@@ -83,6 +93,7 @@ globalThis.window = globalThis;
 
 // Core also installs Emscripten process-level error hooks that would mask the real failure, so every
 // entrypoint reports its own error and the process exits nonzero.
+let root;
 for (const [specifier, exportName, isModelClass] of ${JSON.stringify(entrypoints)}) {
     try {
         const resolved = ${resolve};
@@ -92,11 +103,20 @@ for (const [specifier, exportName, isModelClass] of ${JSON.stringify(entrypoints
             \`resolved outside the installed package: \${resolved}\`,
         );
 
-        const value = (${load})[exportName];
+        const entry = ${load};
+        const value = entry[exportName];
 
         assert.equal(typeof value, "function", \`must export class \${exportName}\`);
 
         if (isModelClass) {
+            root ??= entry;
+            assert.equal(entry.VERSION, ${JSON.stringify(manifest.version)});
+            assert.equal(entry.Live2DModel, root.Live2DModel);
+            assert.equal(entry.config, root.config);
+            const settings = new root.Cubism5ModelSettings({
+                url: "model.model3.json", FileReferences: { Moc: "model.moc3", Textures: ["texture.png"] }
+            });
+            assert.ok(entry.Live2DFactory.findRuntime(settings));
             assert.equal(typeof value.from, "function", \`must export \${exportName}.from\`);
         }
 

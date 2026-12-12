@@ -63,7 +63,7 @@ A motion can be started as one of these priorities: `IDLE`, `NORMAL` and `FORCE`
 
 `NORMAL`: Medium priority. This is the default value if you don't provide one.
 
-`FORCE`: High priority. This makes sure the motion will always be played regardless of the current priority, except for meeting a race condition where a subsequent motion with the same priority is loaded before this motion.
+`FORCE`: High priority. An explicit request can restart the same index and supersede another pending request, including a previous `FORCE`. Random selection continues to exclude active indices.
 
 `NONE`: No priority. This cannot be assigned to a motion, it's internally used to represent the state that there's no any motion playing.
 
@@ -78,78 +78,40 @@ model.motion("tap_body", undefined, MotionPriority.NORMAL);
 
 ### State management
 
-If a motion is requested to play when there's already another motion playing, then the current motion will not be canceled immediately, instead, the new motion _reserves_ the place and starts to load, and the current motion will keep playing until the new motion has been loaded.
+The current motion continues while the replacement loads. Only the latest accepted request can start,
+even if several requests share a file download. Each call resolves to `true` once the SDK starts it.
+Rejected, superseded, canceled and failed requests resolve to `false`. A failed replacement leaves any
+still-playing motion in place and releases its reservation. An earlier superseded request stays canceled.
 
-The actual rules are a bit more complicated, below is a state-transition table specifying that which motion will _eventually_ be played when attempting to start a motion in a particular situation, assuming the loading will never fail and will be finished in a relatively short time.
+The table assumes three distinct motions, successful loads and no further requests. A is playing,
+B is reserved and C is the new request. A dash means no motion.
 
-<table>
-<tr><th rowspan="2">When:</th><td colspan="4">Start motion C as:</td></tr>
-<tr>
-<td><code>NONE</code></td>
-<td><code>IDLE</code></td>
-<td><code>NORMAL</code></td>
-<td><code>FORCE</code></td>
-</tr>
-<tr>
-<th>Playing none 
-<br>Reserved none </th>
-<td align="center">none</td><td align="center">C</td><td align="center">C</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing A  as <code>IDLE</code> 
-<br>Reserved none </th>
-<td align="center">A</td><td align="center">A</td><td align="center">C</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing A  as <code>NORMAL</code> 
-<br>Reserved none </th>
-<td align="center">A</td><td align="center">A</td><td align="center">A</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing A  as <code>FORCE</code> 
-<br>Reserved none </th>
-<td align="center">A</td><td align="center">A</td><td align="center">A</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing A  as <code>IDLE</code> 
-<br>Reserved B  as <code>NORMAL</code> </th>
-<td align="center">B</td><td align="center">B</td><td align="center">B</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing A  as <code>NORMAL</code> 
-<br>Reserved B  as <code>FORCE</code> </th>
-<td align="center">B</td><td align="center">B</td><td align="center">B</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing A  as <code>FORCE</code> 
-<br>Reserved B  as <code>FORCE</code> </th>
-<td align="center">B</td><td align="center">B</td><td align="center">B</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing none 
-<br>Reserved B  as <code>IDLE</code> </th>
-<td align="center">B</td><td align="center">B</td><td align="center">C</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing none 
-<br>Reserved B  as <code>FORCE</code> </th>
-<td align="center">B</td><td align="center">B</td><td align="center">B</td><td align="center">C</td>
-</tr>
-<tr>
-<th>Playing none 
-<br>Reserved B  as <code>FORCE</code> </th>
-<td align="center">B</td><td align="center">B</td><td align="center">B</td><td align="center">C</td>
-</tr>
-</table>
+| Playing A | Reserved B | C as NONE | C as IDLE | C as NORMAL | C as FORCE |
+| --- | --- | --- | --- | --- | --- |
+| — | — | — | C | C | C |
+| — | IDLE | B | B | C | C |
+| — | NORMAL | B | B | B | C |
+| — | FORCE | B | B | B | C |
+| IDLE | — | A | A | C | C |
+| IDLE | NORMAL | B | B | B | C |
+| IDLE | FORCE | B | B | B | C |
+| NORMAL | — | A | A | A | C |
+| NORMAL | FORCE | B | B | B | C |
+| FORCE | — | A | A | A | C |
+| FORCE | FORCE | B | B | B | C |
 
-Note that these rules are different with Live2D's official samples in some cases:
-
--   Race conditions will be correctly handled.
--   Playing motions in parallel is not yet supported.
+- Explicit `IDLE` and `NORMAL` requests for an already active index are rejected.
+- `motionStart` runs after playback begins. A listener can immediately call `stopAllMotions()`.
+- `motionFinish` runs on natural completion after clearing the current motion. A listener can replay
+  that index or request a replacement before the manager selects an idle motion.
+- `stopAllMotions()` clears pending requests and stops playback and audio without emitting
+  `motionFinish`. A later update may select a new idle motion. Destruction permanently stops the manager.
 
 ### Sounds
 
-If the motion is specified with a sound file, it'll be played together with this motion.
+The manager preloads the sound while loading the motion. Accepting a replacement stops the previous
+sound, even if the replacement later fails. A failed motion never starts its sound. If the sound
+cannot load, the motion can still start silently.
 
 `<audio>` elements are all managed by the singleton `SoundManager`. During playback, you can access those audios from `SoundManager.audios`.
 
@@ -181,10 +143,12 @@ There are two concurrent tasks while starting a motion with sound:
 ```mermaid
 flowchart LR
 A[Load motion] --> B[Play motion]
-C[Load sound] --> D[Play sound]
+C[Load sound]
+B --> D[Request audio playback]
+C --> D
 ```
 
-This can easily cause the sound to be out of sync with the motion because they are not always going to be loaded at the same time.
+With sync disabled, the manager requests audio playback when the motion starts. The browser may still be buffering the sound.
 
 With motion sync, playbacks will be deferred until both the motion and sound have been loaded, looking like this:
 

@@ -1,3 +1,4 @@
+import { config } from "@/config";
 import type { MotionManagerOptions } from "@/cubism-common";
 import { ExpressionManager } from "@/cubism-common/ExpressionManager";
 import type { Cubism5ModelSettings } from "@/cubism5/Cubism5ModelSettings";
@@ -36,7 +37,12 @@ export class Cubism5ExpressionManager extends ExpressionManager<any, Cubism5Expr
     createExpression(data: object | string, definition: Cubism5ExpressionDefinition | undefined) {
         const { buffer, byteLength } = toCubismJsonBuffer(data);
 
-        return CubismExpressionMotion.create(buffer, byteLength);
+        const expression = CubismExpressionMotion.create(buffer, byteLength);
+        const json = typeof data === "string" ? JSON.parse(data) : data;
+        const fade = config.expressionFadingDuration / 1000;
+        if (json.FadeInTime === undefined) expression.setFadeInTime(fade);
+        if (json.FadeOutTime === undefined) expression.setFadeOutTime(fade);
+        return expression;
     }
 
     protected _setExpression(motion: any): number {
@@ -57,6 +63,7 @@ export class Cubism5ExpressionManager extends ExpressionManager<any, Cubism5Expr
     }
 
     override destroy(): void {
+        if (this.destroyed) return;
         this.stopAllExpressions();
         this.queueManager.release();
 

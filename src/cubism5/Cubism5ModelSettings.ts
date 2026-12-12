@@ -39,6 +39,30 @@ export class Cubism5ModelSettings extends ModelSettings {
             throw new TypeError("Invalid JSON.");
         }
 
+        if (
+            json.Groups !== undefined &&
+            (!Array.isArray(json.Groups) ||
+                !json.Groups.every(
+                    (group) =>
+                        typeof group?.Name === "string" &&
+                        Array.isArray(group.Ids) &&
+                        group.Ids.every((id) => typeof id === "string"),
+                ))
+        ) {
+            throw new TypeError(
+                "Invalid model Groups. Each group needs a Name and an array of string Ids.",
+            );
+        }
+        if (
+            json.HitAreas !== undefined &&
+            (!Array.isArray(json.HitAreas) ||
+                !json.HitAreas.every(
+                    (area) => typeof area?.Name === "string" && typeof area.Id === "string",
+                ))
+        ) {
+            throw new TypeError("Invalid model HitAreas.");
+        }
+
         this.moc = json.FileReferences.Moc;
         this.textures = json.FileReferences.Textures;
         this.layout = json.Layout;

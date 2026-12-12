@@ -168,10 +168,27 @@ export const setupEssentials: Middleware<Live2DFactoryContext> = async (context,
 
         assertNotDestroyed(live2DModel);
 
+        const controller = new AbortController();
+        const { signal } = controller;
+        live2DModel.once("destroy", () =>
+            controller.abort(new Error("Live2DModel was destroyed while loading.")),
+        );
+
+        const loads = new Map<string, ReturnType<typeof createTexture>>();
         const loadingTextures = Promise.all(
-            context.settings.textures.map((tex) => {
+            context.settings.textures.map(async (tex) => {
                 const url = context.settings!.resolveURL(tex);
-                return createTexture(url, { crossOrigin: context.options.crossOrigin });
+                if (!loads.has(url)) {
+                    loads.set(
+                        url,
+                        createTexture(url, {
+                            crossOrigin: context.options.crossOrigin,
+                            uploaded: context.uploadedURLs?.has(url),
+                            signal,
+                        }),
+                    );
+                }
+                return loads.get(url)!;
             }),
         );
 
@@ -197,8 +214,13 @@ export const setupEssentials: Middleware<Live2DFactoryContext> = async (context,
         live2DModel.emit("modelLoaded", internalModel);
         assertNotDestroyed(live2DModel);
 
-        // textures are shared through the Assets cache, so a canceled load leaves them alone
-        const textures = await loadingTextures;
+        // Do not wait for a stalled shared request after this model has gone away.
+        const textures = await Promise.race([
+            loadingTextures,
+            new Promise<never>((_, reject) => {
+                signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+        ]);
         assertNotDestroyed(live2DModel);
 
         live2DModel.textures = textures;

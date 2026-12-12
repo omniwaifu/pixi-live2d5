@@ -5,12 +5,13 @@ import { MotionPriority, MotionState } from "@/cubism-common/MotionState";
 import { SoundManager } from "@/cubism-common/SoundManager";
 import { logger } from "@/utils";
 import { EventEmitter } from "pixi.js";
+import type { MotionManagerEvents } from "../types/events";
 import type { JSONObject, Mutable } from "../types/helpers";
 
 export interface MotionManagerOptions {
     /**
      * How to preload the motions.
-     * @default {@link MotionPreloadStrategy.NONE}
+     * @default {@link MotionPreloadStrategy.IDLE}
      */
     motionPreload?: MotionPreloadStrategy;
 
@@ -39,7 +40,9 @@ export enum MotionPreloadStrategy {
  * Handles the motion playback.
  * Emits the motion manager event set.
  */
-export abstract class MotionManager<Motion = any, MotionSpec = any> extends EventEmitter {
+export abstract class MotionManager<Motion = any, MotionSpec = any> extends EventEmitter<
+    MotionManagerEvents<Motion>
+> {
     /**
      * Tag for logging.
      */
@@ -100,6 +103,9 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
      * Flags the instances has been destroyed.
      */
     destroyed = false;
+
+    // Group and index can repeat while the original file request is still in flight.
+    private requestId = 0;
 
     protected constructor(settings: ModelSettings, options?: MotionManagerOptions) {
         super();
@@ -165,6 +171,7 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
      * Emits `motionLoaded` on success and `motionLoadError` when loading fails.
      */
     async loadMotion(group: string, index: number): Promise<Motion | undefined> {
+        if (this.destroyed) return undefined;
         if (!this.definitions[group]?.[index]) {
             logger.warn(this.tag, `Undefined motion at "${group}"[${index}]`);
             return undefined;
@@ -213,14 +220,15 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
         index: number,
         priority = MotionPriority.NORMAL,
     ): Promise<boolean> {
+        if (this.destroyed) return false;
         const definition = this.definitions[group]?.[index];
 
         if (!definition || !this.state.reserve(group, index, priority)) {
             return false;
         }
 
+        const requestId = ++this.requestId;
         if (this.currentAudio) {
-            // TODO: reuse the audio?
             SoundManager.dispose(this.currentAudio);
             this.currentAudio = undefined;
         }
@@ -255,15 +263,11 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
 
         const motion = await this.loadMotion(group, index);
 
-        if (audio) {
-            const readyToPlay = SoundManager.play(audio).catch((e) =>
-                logger.warn(this.tag, "Failed to play audio", audio!.src, e),
-            );
+        if (requestId !== this.requestId) return false;
 
-            if (config.motionSync) {
-                // wait until the audio is ready
-                await readyToPlay;
-            }
+        if (motion && audio && audio === this.currentAudio && config.motionSync) {
+            await SoundManager.waitUntilReady(audio);
+            if (requestId !== this.requestId) return false;
         }
 
         if (!this.state.start(motion, group, index, priority)) {
@@ -277,15 +281,19 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
 
         logger.log(this.tag, "Start motion:", this.getMotionName(definition));
 
-        this.emit("motionStart", group, index, audio);
-
         if (this.state.shouldOverrideExpression()) {
             this.expressionManager && this.expressionManager.resetExpression();
         }
 
-        this.playing = true;
-
         this._startMotion(motion!);
+        this.playing = true;
+        if (audio && audio === this.currentAudio) {
+            SoundManager.play(audio).catch((error) =>
+                logger.warn(this.tag, "Failed to play audio", error),
+            );
+        }
+
+        this.emit("motionStart", group, index, this.currentAudio);
 
         return true;
     }
@@ -297,6 +305,7 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
      * @return Promise that resolves with true if the motion is successfully started, with false otherwise.
      */
     async startRandomMotion(group: string, priority?: MotionPriority): Promise<boolean> {
+        if (this.destroyed) return false;
         const groupDefs = this.definitions[group];
 
         if (groupDefs?.length) {
@@ -322,8 +331,12 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
      * Stops all playing motions as well as the sound.
      */
     stopAllMotions(): void {
+        this.requestId++;
         this._stopAllMotions();
-
+        this.playing = false;
+        if (!this.destroyed && this.state.shouldOverrideExpression()) {
+            this.expressionManager?.restoreExpression();
+        }
         this.state.reset();
 
         if (this.currentAudio) {
@@ -340,16 +353,17 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
      */
     update(model: object, now: DOMHighResTimeStamp): boolean {
         if (this.isFinished()) {
-            if (this.playing) {
-                this.playing = false;
-                this.emit("motionFinish");
-            }
-
             if (this.state.shouldOverrideExpression()) {
                 this.expressionManager?.restoreExpression();
             }
 
             this.state.complete();
+            if (this.playing) {
+                this.playing = false;
+                const requestId = this.requestId;
+                this.emit("motionFinish");
+                if (this.destroyed || requestId !== this.requestId) return false;
+            }
 
             if (this.state.shouldRequestIdleMotion()) {
                 // noinspection JSIgnoredPromiseFromCall
@@ -365,6 +379,7 @@ export abstract class MotionManager<Motion = any, MotionSpec = any> extends Even
      * Emits `destroy`.
      */
     destroy() {
+        if (this.destroyed) return;
         this.destroyed = true;
         this.emit("destroy");
 

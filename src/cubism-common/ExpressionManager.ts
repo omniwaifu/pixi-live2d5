@@ -12,7 +12,7 @@ import type { JSONObject, Mutable } from "../types/helpers";
 export abstract class ExpressionManager<
     Expression = any,
     ExpressionSpec = any,
-> extends EventEmitter {
+> extends EventEmitter<ExpressionManagerEvents<Expression>> {
     /**
      * Tag for logging.
      */
@@ -50,6 +50,7 @@ export abstract class ExpressionManager<
      * The pending Expression.
      */
     reserveExpressionIndex = -1;
+    private requestId = 0;
 
     /**
      * Flags the instance has been destroyed.
@@ -184,6 +185,7 @@ export abstract class ExpressionManager<
             return false;
         }
 
+        const requestId = ++this.requestId;
         if (index === this.expressions.indexOf(this.currentExpression)) {
             // this request supersedes any pending one
             this.reserveExpressionIndex = -1;
@@ -195,7 +197,11 @@ export abstract class ExpressionManager<
 
         const expression = await this.loadExpression(index);
 
-        if (this.reserveExpressionIndex !== index) {
+        if (
+            this.destroyed ||
+            requestId !== this.requestId ||
+            this.reserveExpressionIndex !== index
+        ) {
             return false;
         }
 
@@ -229,7 +235,9 @@ export abstract class ExpressionManager<
      * Emits `destroy`.
      */
     destroy() {
+        if (this.destroyed) return;
         this.destroyed = true;
+        this.reserveExpressionIndex = -1;
         this.emit("destroy");
 
         const self = this as Mutable<Partial<this>>;

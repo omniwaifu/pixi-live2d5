@@ -31,6 +31,7 @@ interface ShaderLoadRecord {
     path: string;
     task: Promise<void>;
     valid: boolean;
+    controller: AbortController;
 }
 
 interface Cubism5ContextUsage {
@@ -39,9 +40,8 @@ interface Cubism5ContextUsage {
     frameStarted: boolean;
 }
 
-let shaderLoadRecords = new WeakMap<CubismShader_WebGL, ShaderLoadRecord>();
+const shaderLoadRecords = new WeakMap<CubismShader_WebGL, ShaderLoadRecord>();
 const contextUsages = new WeakMap<WebGL2RenderingContext, Cubism5ContextUsage>();
-const knownShaders = new Set<CubismShader_WebGL>();
 let activeContextCount = 0;
 
 export class Cubism5ShaderLoadCancelledError extends Error {
@@ -125,16 +125,9 @@ export function releaseCubism5Context(gl: WebGL2RenderingContext): void {
     contextUsages.delete(gl);
     activeContextCount--;
 
-    const shader = CubismShaderManager_WebGL.getInstance().getShader(gl);
-    if (shader) invalidateShaderRecord(shader);
-
-    // R5 has no public per-context removal API for its shader manager. Releasing the
-    // singleton when the last live Cubism context goes away clears its strong GL keys.
+    retireShader(gl);
     if (activeContextCount === 0) {
-        releaseKnownShaderPrograms();
-        CubismShaderManager_WebGL.deleteInstance();
         CubismWebGLOffscreenManager.getInstance().release();
-        shaderLoadRecords = new WeakMap();
     }
 }
 
@@ -153,14 +146,15 @@ export function loadCubism5Shaders(
     prepareCubism5Context(gl, epoch);
 
     const normalizedPath = normalizeCubism5ShaderPath(shaderPath);
-    const shader = CubismShaderManager_WebGL.getInstance().getShader(gl);
+    const manager = CubismShaderManager_WebGL.getInstance();
+    manager.setGlContext(gl);
+    const shader = manager.getShader(gl);
 
     if (!shader) {
         return Promise.reject(
             new Error("Cubism 5 did not register a shader manager for the active WebGL context."),
         );
     }
-    knownShaders.add(shader);
 
     const existing = shaderLoadRecords.get(shader);
     if (existing?.valid && existing.epoch === epoch) {
@@ -175,25 +169,6 @@ export function loadCubism5Shaders(
         return observeSharedTask(existing.task, isCurrent);
     }
 
-    // A ready program set may predate this adapter record (for example, after a model was
-    // removed while another context remained active). Reuse it before touching the network.
-    if (!shader._isShaderLoading && shader._isShaderLoaded) {
-        try {
-            validateShaderPrograms(gl, shader);
-            const task = Promise.resolve();
-            shaderLoadRecords.set(shader, {
-                epoch,
-                path: normalizedPath,
-                task,
-                valid: true,
-            });
-
-            return observeSharedTask(task, isCurrent);
-        } catch {
-            // The flags can outlive released or context-lost programs. Recompile below.
-        }
-    }
-
     if (existing) invalidateShaderRecord(shader);
 
     const record: ShaderLoadRecord = {
@@ -201,8 +176,16 @@ export function loadCubism5Shaders(
         path: normalizedPath,
         task: Promise.resolve(),
         valid: true,
+        controller: new AbortController(),
     };
-    record.task = initializeSharedShaders(gl, shader, record);
+    record.task = initializeSharedShaders(gl, shader, record).catch((error) => {
+        if (shaderLoadRecords.get(shader) === record) {
+            // A failed compilation can leave R5's ready flags set and partially linked
+            // programs behind. A retry must use a fresh SDK shader object.
+            retireShader(gl);
+        }
+        throw error;
+    });
     shaderLoadRecords.set(shader, record);
 
     return observeSharedTask(record.task, isCurrent);
@@ -215,7 +198,7 @@ function initializeSharedShaders(
 ): Promise<void> {
     return (async () => {
         const deadline = performance.now() + SHADER_LOAD_TIMEOUT;
-        const controller = new AbortController();
+        const { controller } = record;
         const timeout = setTimeout(() => controller.abort(), SHADER_LOAD_TIMEOUT);
 
         try {
@@ -230,7 +213,12 @@ function initializeSharedShaders(
             shader.generateShaders();
 
             while (true) {
-                assertSharedRecord(shader, record);
+                // R5 mutates the shader asynchronously. Leave its arrays intact until
+                // it finishes, even if the last owner disappeared during compilation.
+                if (!record.valid && !shader._isShaderLoading) {
+                    releasePrograms(shader);
+                    throw new Cubism5ShaderLoadCancelledError();
+                }
 
                 if (gl.isContextLost()) {
                     throw new Error(
@@ -254,9 +242,11 @@ function initializeSharedShaders(
                 await new Promise((resolve) => setTimeout(resolve, 16));
             }
         } catch (cause) {
+            if (!record.valid) throw new Cubism5ShaderLoadCancelledError();
             if (controller.signal.aborted) throw shaderTimeoutError(record.path);
             throw cause;
         } finally {
+            controller.abort();
             clearTimeout(timeout);
         }
     })();
@@ -282,11 +272,7 @@ function prepareCubism5Context(gl: WebGL2RenderingContext, epoch: WebGLContextEp
 }
 
 function resetCubism5Context(gl: WebGL2RenderingContext): void {
-    const shader = CubismShaderManager_WebGL.getInstance().getShader(gl);
-
-    if (shader) {
-        invalidateShaderRecord(shader);
-    }
+    retireShader(gl);
 
     CubismWebGLOffscreenManager.getInstance().removeContext(gl);
 }
@@ -368,7 +354,10 @@ function validateShaderPrograms(gl: WebGL2RenderingContext, shader: CubismShader
 
 function invalidateShaderRecord(shader: CubismShader_WebGL): void {
     const record = shaderLoadRecords.get(shader);
-    if (record) record.valid = false;
+    if (record) {
+        record.valid = false;
+        record.controller.abort();
+    }
     shaderLoadRecords.delete(shader);
 }
 
@@ -386,22 +375,25 @@ function shaderTimeoutError(path: string): Error {
     return new Error(`Timed out while loading or compiling Cubism 5 shaders from ${path}.`);
 }
 
-function releaseKnownShaderPrograms(): void {
-    // Framework 5-r.5's releaseShaderProgram() assumes every allocated slot contains a valid
-    // WebGLProgram. Failed compilation leaves zero-valued programs, and its blend count leaves
-    // unused slots, so the public global release can throw during normal renderer destruction.
-    // Normalize only this pinned adapter's known shader arrays before invoking the public release.
-    for (const shader of knownShaders) {
-        for (const shaderSet of shader._shaderSets) {
-            const program = shaderSet?.shaderProgram;
+function retireShader(gl: WebGL2RenderingContext): void {
+    const manager = CubismShaderManager_WebGL.getInstance();
+    const shader = manager.getShader(gl);
+    if (!shader) return;
+    invalidateShaderRecord(shader);
 
-            if (program && typeof program === "object") {
-                shader.gl.deleteProgram(program);
-            }
-        }
+    // Pinned R5 has no per-context deletion method. Isolate the only access to
+    // its private strong map here. Deleting the singleton would break other canvases.
+    manager["_shaderMap"].delete(gl);
+    if (!shader._isShaderLoading) releasePrograms(shader);
+}
 
-        shader._shaderSets.length = 0;
+function releasePrograms(shader: CubismShader_WebGL): void {
+    // R5 leaves unused slots and may reuse the same program in several slots.
+    const programs = new Set<WebGLProgram>();
+    for (const set of shader._shaderSets) {
+        const program = set?.shaderProgram;
+        if (program && typeof program === "object") programs.add(program);
     }
-
-    knownShaders.clear();
+    for (const program of programs) shader.gl.deleteProgram(program);
+    shader._shaderSets.length = 0;
 }

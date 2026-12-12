@@ -48,7 +48,7 @@ export class Cubism5MotionManager extends MotionManager<any, Cubism5MotionDefini
         }
 
         this.queueManager.setEventCallback((caller, eventValue, customData) => {
-            this.emit("motion:" + eventValue);
+            this.emit(`motion:${eventValue}`);
         });
     }
 
@@ -114,6 +114,7 @@ export class Cubism5MotionManager extends MotionManager<any, Cubism5MotionDefini
     }
 
     destroy() {
+        if (this.destroyed) return;
         super.destroy();
 
         this.queueManager.release();

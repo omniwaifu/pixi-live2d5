@@ -24,6 +24,9 @@ describe("resolveUrl", () => {
         ["/models/m.json", "t.png", "/models/t.png"],
         ["models/m.json", "t.png?v=2#x", "models/t.png?v=2#x"],
         ["Mao/Mao.model3.json", "../x.png", "x.png"],
+        ["../Mao/Mao.model3.json", "../../x.png", "../../x.png"],
+        ["../Mao/Mao.model3.json", "../_/x.png", "../_/x.png"],
+        ["m.json", "../texture.png?ver=1#x", "../texture.png?ver=1#x"],
         ["Mao/Mao.model3.json", "textures/a b.png", "Mao/textures/a%20b.png"],
     ])("resolveUrl(%j, %j) → %j", (base, path, expected) => {
         expect(resolveUrl(base, path)).toBe(expected);
@@ -35,11 +38,12 @@ describe("resolveUrl", () => {
 });
 
 describe("normalizePath", () => {
-    it("normalizes raw file paths the same way resolved settings paths are", () => {
-        const settingsURL = "model dir/m.model3.json";
-
-        for (const name of ["tex[1].png", "100%.png", "a b.png"]) {
-            expect(normalizePath(`model dir/${name}`)).toBe(resolveUrl(settingsURL, name));
-        }
+    it.each([
+        ["tex[1].png", "model%20dir/tex[1].png"],
+        ["100%.png", "model%20dir/100%.png"],
+        ["a b.png", "model%20dir/a%20b.png"],
+    ])("normalizes %s to a known escaped path", (name, expected) => {
+        expect(normalizePath(`model dir/${name}`)).toBe(expected);
+        expect(resolveUrl("model dir/m.model3.json", name)).toBe(expected);
     });
 });

@@ -24,7 +24,7 @@ supported surface down to the production path this repo actually builds, types, 
 
 #### Requirements
 
-- PixiJS: 8.19 or newer within the 8.x line
+- PixiJS: 8.21.0 or newer within the 8.x line
 - Cubism SDK for Web: R5 (Framework 5-r.5, Core 6.0.1)
 - Browser: WebGL 2, ES6
 
@@ -130,8 +130,8 @@ window.PIXI = PIXI;
 
     // interaction
     model.on("hit", (hitAreas) => {
-        if (hitAreas.includes("body")) {
-            model.motion("tap_body");
+        if (hitAreas.includes("Body")) {
+            model.motion("TapBody");
         }
     });
 })();

@@ -3,6 +3,7 @@ import type { ModelSettings } from "@/cubism-common/ModelSettings";
 import type { MotionManager, MotionManagerOptions } from "@/cubism-common/MotionManager";
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from "@/cubism-common/constants";
 import { EventEmitter, Matrix } from "pixi.js";
+import type { InternalModelEvents } from "../types/events";
 import type { Mutable } from "../types/helpers";
 
 /**
@@ -45,7 +46,7 @@ const tempBounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
  * A wrapper that manages the states of a Live2D core model, and delegates all operations to it.
  * Emits the internal model event set.
  */
-export abstract class InternalModel extends EventEmitter {
+export abstract class InternalModel extends EventEmitter<InternalModelEvents> {
     /**
      * The managed Live2D core model.
      */
@@ -265,6 +266,7 @@ export abstract class InternalModel extends EventEmitter {
      * Emits `destroy`.
      */
     destroy() {
+        if (this.destroyed) return;
         this.destroyed = true;
         this.emit("destroy");
 
@@ -333,5 +335,5 @@ export abstract class InternalModel extends EventEmitter {
     /**
      * Draws the model.
      */
-    abstract draw(gl: WebGL2RenderingContext): void;
+    abstract draw(gl: WebGL2RenderingContext, alpha?: number): void;
 }

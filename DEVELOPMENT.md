@@ -58,7 +58,7 @@ bun run validate
 
 This runs the TypeScript compiler and linter, generates declarations, builds the bundles, checks the packed package as a consumer installs it, and runs both the node and browser tests.
 
-The package check (`bun run test:package`) needs a fresh build. It packs the checkout, installs the tarball with the matching `pixi.js` into a temporary project, type-checks every public entrypoint against the published declarations, and loads every entrypoint through `require` and `import` under Node with the downloaded Core preloaded.
+The package check (`bun run test:package`) needs a fresh build. It packs the checkout, installs the tarball with the minimum supported `pixi.js` version into a temporary project, type-checks every public entrypoint against the published declarations, and loads every entrypoint through `require` and `import` under Node with the downloaded Core preloaded. It checks version reporting, shared runtime identity across imports, and typed motion and expression listeners.
 
 If you only want to run a subset while iterating:
 

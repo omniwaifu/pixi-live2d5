@@ -54,6 +54,7 @@ export interface Live2DFactoryContext {
     live2dModel: Live2DModel;
     internalModel?: InternalModel;
     settings?: ModelSettings;
+    uploadedURLs?: Set<string>;
 }
 
 /**
@@ -231,7 +232,10 @@ export class Live2DFactory {
         try {
             await runMiddlewares(Live2DFactory.live2DModelMiddlewares, {
                 live2dModel: live2dModel as Live2DModel<InternalModel>,
-                source,
+                source:
+                    typeof FileList !== "undefined" && source instanceof FileList
+                        ? Array.from(source)
+                        : source,
                 options: options || {},
             });
 
@@ -318,6 +322,7 @@ export class Live2DFactory {
                         delete taskGroup[index];
                     }
 
+                    if (motionManager.destroyed) return;
                     const motion = motionManager.createMotion(data, group, definition);
 
                     motionManager.emit("motionLoaded", group, index, motion);
@@ -325,6 +330,7 @@ export class Live2DFactory {
                     return motion;
                 })
                 .catch((e) => {
+                    if (motionManager.destroyed) return;
                     logger.warn(motionManager.tag, `Failed to load motion: ${path}\n`, e);
                     handleError(e);
                 });
@@ -388,6 +394,7 @@ export class Live2DFactory {
                         delete tasks[index];
                     }
 
+                    if (expressionManager.destroyed) return;
                     const expression = expressionManager.createExpression(data, definition);
 
                     expressionManager.emit("expressionLoaded", index, expression);
@@ -395,6 +402,7 @@ export class Live2DFactory {
                     return expression;
                 })
                 .catch((e) => {
+                    if (expressionManager.destroyed) return;
                     logger.warn(expressionManager.tag, `Failed to load expression: ${path}\n`, e);
                     handleError(e);
                 });
@@ -425,5 +433,4 @@ ExpressionManager.prototype["_loadExpression"] = function (index) {
     return Live2DFactory.loadExpression(this, index);
 };
 
-FileLoader["live2dFactory"] = Live2DFactory;
 ZipLoader["live2dFactory"] = Live2DFactory;

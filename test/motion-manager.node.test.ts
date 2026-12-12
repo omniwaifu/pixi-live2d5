@@ -233,6 +233,7 @@ describe("motion audio ownership", () => {
 
         const first = manager.startMotion("Normal", 0, MotionPriority.NORMAL);
         const firstAudio = manager.currentAudio as unknown as FakeAudio;
+        const playFirst = vi.spyOn(firstAudio, "play");
 
         expect(await manager.startMotion("Normal", 1, MotionPriority.FORCE)).toBe(true);
 
@@ -243,6 +244,7 @@ describe("motion audio ownership", () => {
         firstLoad.resolve(motionJson());
 
         expect(await first).toBe(false);
+        expect(playFirst).not.toHaveBeenCalled();
 
         firstAudio.dispatchEvent(new Event("ended"));
         firstAudio.dispatchEvent(new Event("error"));
@@ -418,5 +420,57 @@ describe("motion effect parameters", () => {
         expect(model.get("ParamEyeLOpen")).toBeCloseTo(1);
         expect(model.get("ParamMouthOpenY")).toBeCloseTo(0);
         expect(model.get("ParamOther")).toBeCloseTo(0.7);
+    });
+});
+
+describe("motion readiness and replacement", () => {
+    it.each(["stop", "replace", "ready", "error"])(
+        "handles %s during audio preloading",
+        async (action) => {
+            const manager = createMotionManager({
+                Normal: [{ File: "a.motion3.json", Sound: "a.wav" }, { File: "b.motion3.json" }],
+            });
+            const pending = manager.startMotion("Normal", 0);
+            const audio = manager.currentAudio as unknown as FakeAudio;
+            audio.readyState = 0;
+            const play = vi.spyOn(audio, "play");
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(play).not.toHaveBeenCalled();
+            expect(manager.playing).toBe(false);
+            if (action === "stop") manager.stopAllMotions();
+            if (action === "replace")
+                expect(await manager.startMotion("Normal", 1, MotionPriority.FORCE)).toBe(true);
+            if (action === "error") audio.dispatchEvent(new Event("error"));
+            if (action === "ready") audio.dispatchEvent(new Event("canplaythrough"));
+            expect(await pending).toBe(action === "ready" || action === "error");
+            expect(play).toHaveBeenCalledTimes(action === "ready" ? 1 : 0);
+            expect(manager.state.currentIndex).toBe(
+                action === "stop" ? undefined : action === "replace" ? 1 : 0,
+            );
+        },
+    );
+
+    it("allows FORCE to restart the same playing index and replace a pending request", async () => {
+        const manager = createMotionManager({ Normal: [{ File: "a.motion3.json" }] });
+        const first = manager.startMotion("Normal", 0);
+        const replacement = manager.startMotion("Normal", 0, MotionPriority.FORCE);
+        expect(await Promise.all([first, replacement])).toEqual([false, true]);
+        expect(await manager.startMotion("Normal", 0, MotionPriority.FORCE)).toBe(true);
+    });
+
+    it("allows a motionFinish listener to restart the completed motion before idle selection", async () => {
+        const manager = createMotionManager({
+            Normal: [{ File: "a.motion3.json" }],
+            Idle: [{ File: "idle.motion3.json" }],
+        });
+        await manager.startMotion("Normal", 0);
+        manager.queueManager.stopAllMotions();
+        let restarted: Promise<boolean> | undefined;
+        manager.once("motionFinish", () => {
+            restarted = manager.startMotion("Normal", 0);
+        });
+        manager.update(new TestModel({}), 1);
+        expect(await restarted).toBe(true);
+        expect(manager.state.currentGroup).toBe("Normal");
     });
 });

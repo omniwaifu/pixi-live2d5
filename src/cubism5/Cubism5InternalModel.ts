@@ -8,6 +8,7 @@ import { CubismDefaultParameterId } from "@cubism/cubismdefaultparameterid";
 import { BreathParameterData, CubismBreath } from "@cubism/effect/cubismbreath";
 import { CubismEyeBlink } from "@cubism/effect/cubismeyeblink";
 import { CubismFramework } from "@cubism/live2dcubismframework";
+import type { CubismMoc } from "@cubism/model/cubismmoc";
 import { CubismMatrix44 } from "@cubism/math/cubismmatrix44";
 import { CubismRenderer_WebGL } from "@cubism/rendering/cubismrenderer_webgl";
 import { Matrix } from "pixi.js";
@@ -25,6 +26,7 @@ const tempMatrix = new CubismMatrix44();
 export class Cubism5InternalModel extends InternalModel {
     settings: Cubism5ModelSettings;
     coreModel: any;
+    private readonly __moc?: CubismMoc;
     motionManager: Cubism5MotionManager;
 
     lipSync = true;
@@ -46,6 +48,7 @@ export class Cubism5InternalModel extends InternalModel {
 
     private shaderPath = "";
     private shaderGeneration = 0;
+    private contextEpoch?: object;
     private gl?: WebGL2RenderingContext;
 
     // Use actual parameter names from the Mao model instead of CubismDefaultParameterId
@@ -82,6 +85,7 @@ export class Cubism5InternalModel extends InternalModel {
         super();
 
         this.coreModel = coreModel;
+        this.__moc = coreModel.__moc;
         this.settings = settings;
         this.motionManager = new Cubism5MotionManager(settings, options);
 
@@ -108,7 +112,12 @@ export class Cubism5InternalModel extends InternalModel {
             CubismFramework.getIdManager().getId(this.idParamBreath),
         );
 
-        this.init();
+        try {
+            this.init();
+        } catch (error) {
+            this.motionManager.destroy();
+            throw error;
+        }
     }
 
     protected init() {
@@ -228,42 +237,8 @@ export class Cubism5InternalModel extends InternalModel {
             renderer.setIsPremultipliedAlpha(true);
             renderer.startUp(gl);
 
-            this.shaderPath = normalizeCubism5ShaderPath(config.cubism5ShaderPath);
-
-            const generation = this.shaderGeneration;
-            const task = loadCubism5Shaders(
-                gl,
-                this.shaderPath,
-                contextEpoch,
-                () => !this.destroyed && generation === this.shaderGeneration,
-            )
-                .then(() => {
-                    if (generation === this.shaderGeneration) {
-                        this.shaderState = "ready";
-                    }
-                })
-                .catch((cause) => {
-                    if (
-                        generation !== this.shaderGeneration ||
-                        cause instanceof Cubism5ShaderLoadCancelledError
-                    ) {
-                        throw cause;
-                    }
-
-                    const error = new Error(
-                        `Failed to initialize Cubism 5 shaders from ${this.shaderPath}: ${cause instanceof Error ? cause.message : String(cause)}`,
-                        { cause },
-                    );
-
-                    this.shaderState = "error";
-                    this.shaderError = error;
-                    this.emit("shaderLoadError", error);
-
-                    throw error;
-                });
-
-            this.shaderReady = task;
-            task.catch(() => {});
+            this.contextEpoch = contextEpoch;
+            this.loadShaders(gl, contextEpoch);
         } catch (cause) {
             if (this.gl === gl) this.releaseWebGLContext(gl);
 
@@ -279,6 +254,56 @@ export class Cubism5InternalModel extends InternalModel {
             this.emit("shaderLoadError", error);
             throw error;
         }
+    }
+
+    /** Retry an asynchronous shader failure on the currently attached WebGL context. */
+    async retryShaderLoad(): Promise<void> {
+        if (!this.gl || !this.contextEpoch || this.shaderState !== "error") {
+            throw new Error("No failed shader load on an active context.");
+        }
+        return this.loadShaders(this.gl, this.contextEpoch);
+    }
+
+    private loadShaders(gl: WebGL2RenderingContext, contextEpoch: object): Promise<void> {
+        this.shaderPath = normalizeCubism5ShaderPath(config.cubism5ShaderPath);
+
+        const generation = this.shaderGeneration;
+        const task = loadCubism5Shaders(
+            gl,
+            this.shaderPath,
+            contextEpoch,
+            () => !this.destroyed && generation === this.shaderGeneration,
+        )
+            .then(() => {
+                if (generation === this.shaderGeneration) {
+                    this.shaderState = "ready";
+                }
+            })
+            .catch((cause) => {
+                if (
+                    generation !== this.shaderGeneration ||
+                    cause instanceof Cubism5ShaderLoadCancelledError
+                ) {
+                    throw cause;
+                }
+
+                const error = new Error(
+                    `Failed to initialize Cubism 5 shaders from ${this.shaderPath}: ${cause instanceof Error ? cause.message : String(cause)}`,
+                    { cause },
+                );
+
+                this.shaderState = "error";
+                this.shaderError = error;
+                this.emit("shaderLoadError", error);
+
+                throw error;
+            });
+
+        this.shaderState = "loading";
+        this.shaderError = undefined;
+        this.shaderReady = task;
+        task.catch(() => {});
+        return task;
     }
 
     bindTexture(index: number, texture: WebGLTexture): void {
@@ -349,10 +374,13 @@ export class Cubism5InternalModel extends InternalModel {
         model.loadParameters();
 
         this.emit("beforeMotionUpdate");
+        if (this.destroyed) return;
 
         const motionUpdated = this.motionManager.update(this.coreModel, now);
+        if (this.destroyed) return;
 
         this.emit("afterMotionUpdate");
+        if (this.destroyed) return;
 
         model.saveParameters();
 
@@ -382,6 +410,7 @@ export class Cubism5InternalModel extends InternalModel {
         this.pose?.updateParameters(model, dt);
 
         this.emit("beforeModelUpdate");
+        if (this.destroyed) return;
 
         model.update();
     }
@@ -401,7 +430,7 @@ export class Cubism5InternalModel extends InternalModel {
         this.breath?.updateParameters(this.coreModel, dt / 1000);
     }
 
-    draw(gl: WebGL2RenderingContext): void {
+    draw(gl: WebGL2RenderingContext, alpha = 1): void {
         if (this.shaderError) {
             throw this.shaderError;
         }
@@ -423,6 +452,7 @@ export class Cubism5InternalModel extends InternalModel {
         array[12] = matrix.tx;
         array[13] = matrix.ty;
 
+        renderer.setModelColor(1, 1, 1, alpha);
         renderer.setMvpMatrix(tempMatrix);
         renderer.setRenderState(gl.getParameter(gl.FRAMEBUFFER_BINDING), this.viewport);
         renderer.drawModel(this.shaderPath);
@@ -439,6 +469,7 @@ export class Cubism5InternalModel extends InternalModel {
         this.shaderReady = undefined;
         this.shaderError = undefined;
         this.gl = undefined;
+        this.contextEpoch = undefined;
 
         try {
             renderer?.release();
@@ -448,12 +479,21 @@ export class Cubism5InternalModel extends InternalModel {
     }
 
     destroy() {
-        super.destroy();
-
-        if (this.gl) this.releaseWebGLContext(this.gl);
-        this.coreModel.release();
-
-        (this as Partial<this>).renderer = undefined;
-        (this as Partial<this>).coreModel = undefined;
+        if (this.destroyed) return;
+        try {
+            super.destroy();
+        } finally {
+            try {
+                if (this.gl) this.releaseWebGLContext(this.gl);
+            } finally {
+                if (this.__moc) {
+                    this.__moc.deleteModel(this.coreModel);
+                    this.__moc.release();
+                } else {
+                    this.coreModel.release();
+                }
+                this.coreModel = undefined;
+            }
+        }
     }
 }

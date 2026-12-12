@@ -1,12 +1,11 @@
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import { build } from "vite";
-import { existsSync } from "fs";
+import { existsSync, copyFileSync, writeFileSync } from "fs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const entries = [
-    { entry: "src/csm5.ts", name: "cubism5" },
     { entry: "src/index.ts", name: "index" },
     { entry: "src/extra.ts", name: "extra" },
 ];
@@ -35,6 +34,14 @@ async function main() {
         console.log("\n" + `Building profile: ${profile.build.lib.fileName("umd")}`);
 
         await build(profile);
+    }
+
+    // Keep legacy filenames while sharing a single runtime per module format.
+    const dist = resolve(__dirname, "../dist");
+    writeFileSync(resolve(dist, "cubism5.es.js"), 'export * from "./index.es.js";\n');
+    writeFileSync(resolve(dist, "cubism5.cjs"), 'module.exports = require("./index.cjs");\n');
+    for (const suffix of [".js", ".min.js"]) {
+        copyFileSync(resolve(dist, "index" + suffix), resolve(dist, "cubism5" + suffix));
     }
 }
 

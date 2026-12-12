@@ -147,6 +147,7 @@ export class Live2DModel<IM extends InternalModel = InternalModel> extends ViewC
      */
     private glContext?: WebGL2RenderingContext;
 
+    private destroying = false;
     private rendererContextState?: WebGLRendererContextState;
     private rendererContextEpoch?: object;
     private readonly releaseRendererContext = (state: WebGLRendererContextState): void => {
@@ -429,19 +430,19 @@ export class Live2DModel<IM extends InternalModel = InternalModel> extends ViewC
             if (this.deltaTime) {
                 this.internalModel.update(this.deltaTime, this.elapsedTime);
                 this.deltaTime = 0;
+                if (this.destroyed || this.internalModel.destroyed) return;
             }
 
-            const projectionMatrix = (renderer as any).globalUniforms?.globalUniformData
-                ?.projectionMatrix as Matrix | undefined;
+            const uniforms = renderer.globalUniforms?.globalUniformData;
+            if (!uniforms?.projectionMatrix) return;
 
-            if (!projectionMatrix) return;
-
-            const internalTransform = tempMatrix
-                .copyFrom(projectionMatrix)
-                .append(this.worldTransform);
-
-            this.internalModel.updateTransform(internalTransform);
-            this.internalModel.draw(webGL2);
+            // Pixi renders filters into a local frame. Apply its origin in world space,
+            // before the projection, just as GlobalUniformSystem does for Pixi geometry.
+            const transform = tempMatrix.copyFrom(this.worldTransform);
+            transform.tx -= uniforms.offset.x;
+            transform.ty -= uniforms.offset.y;
+            this.internalModel.updateTransform(transform.prepend(uniforms.projectionMatrix));
+            this.internalModel.draw(webGL2, this.getGlobalAlpha());
         } finally {
             try {
                 if (fallbackFrameState) endFallbackWebGLFrame(fallbackFrameState);
@@ -499,10 +500,12 @@ export class Live2DModel<IM extends InternalModel = InternalModel> extends ViewC
      *  method called as well. 'options' will be passed on to those calls.
      * @param [options.texture=false] - Only used for child Sprites if options.children is set to true
      *  Should it destroy the texture of the child sprite
-     * @param [options.baseTexture=false] - Only used for child Sprites if options.children is set to true
+     * @param [options.textureSource=false] - Only used for child Sprites if options.children is set to true
      *  Should it destroy the base texture of the child sprite
      */
     destroy(options?: DestroyOptions): void {
+        if (this.destroyed || this.destroying) return;
+        this.destroying = true;
         this.emit("destroy");
 
         this.rendererContextState?.owners.delete(this.releaseRendererContext);
@@ -510,13 +513,9 @@ export class Live2DModel<IM extends InternalModel = InternalModel> extends ViewC
         this.rendererContextEpoch = undefined;
         this.glContext = undefined;
 
-        if (typeof options === "object" && options?.texture) {
-            const destroySource = Boolean(
-                (options as any).textureSource ?? (options as any).baseTexture,
-            );
-            this.textures.forEach((texture) => texture.destroy(destroySource));
-        }
-
+        // Assets owns shared network textures. Upload and private texture loaders
+        // release their own resources via the destroy event.
+        this.textures = [];
         this.automator.destroy();
         this.internalModel?.destroy();
 

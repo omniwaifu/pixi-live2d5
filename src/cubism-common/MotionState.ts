@@ -86,14 +86,19 @@ export class MotionState {
             return false;
         }
 
-        if (group === this.currentGroup && index === this.currentIndex) {
+        if (
+            priority !== MotionPriority.FORCE &&
+            group === this.currentGroup &&
+            index === this.currentIndex
+        ) {
             logger.log(this.tag, `Motion is already playing.`, this.dump(group, index));
             return false;
         }
 
         if (
-            (group === this.reservedGroup && index === this.reservedIndex) ||
-            (group === this.reservedIdleGroup && index === this.reservedIdleIndex)
+            priority !== MotionPriority.FORCE &&
+            ((group === this.reservedGroup && index === this.reservedIndex) ||
+                (group === this.reservedIdleGroup && index === this.reservedIdleIndex))
         ) {
             logger.log(this.tag, `Motion is already reserved.`, this.dump(group, index));
             return false;
@@ -149,6 +154,7 @@ export class MotionState {
                 }
             }
 
+            this.setReservedIdle(undefined, undefined);
             this.setReserved(group, index, priority);
         }
 
@@ -165,6 +171,7 @@ export class MotionState {
      */
     start(motion: any, group: string, index: number, priority: MotionPriority): boolean {
         if (priority === MotionPriority.IDLE) {
+            if (this.reservedIdleGroup !== group || this.reservedIdleIndex !== index) return false;
             this.setReservedIdle(undefined, undefined);
 
             if (this.currentPriority !== MotionPriority.NONE) {
@@ -185,7 +192,11 @@ export class MotionState {
                 return false;
             }
         } else {
-            if (group !== this.reservedGroup || index !== this.reservedIndex) {
+            if (
+                group !== this.reservedGroup ||
+                index !== this.reservedIndex ||
+                priority !== this.reservePriority
+            ) {
                 logger.log(
                     this.tag,
                     "Cannot start motion because another motion has taken the place.",

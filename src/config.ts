@@ -5,14 +5,8 @@ const LOG_LEVEL_WARNING = 1;
 const LOG_LEVEL_ERROR = 2;
 const LOG_LEVEL_NONE = 999;
 const DEFAULT_VERSION = "dev";
-const globalFlags = globalThis as typeof globalThis & {
-    __DEV__?: boolean;
-    __VERSION__?: string;
-};
-
-const isDev = typeof globalFlags.__DEV__ === "boolean" ? globalFlags.__DEV__ : false;
-const version =
-    typeof globalFlags.__VERSION__ === "string" ? globalFlags.__VERSION__ : DEFAULT_VERSION;
+const isDev = typeof __DEV__ === "boolean" && __DEV__;
+const version = typeof __VERSION__ === "string" ? __VERSION__ : DEFAULT_VERSION;
 
 /**
  * Global configs.

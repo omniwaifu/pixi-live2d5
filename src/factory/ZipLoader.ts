@@ -56,7 +56,10 @@ export class ZipLoader {
             sourceURL = URL.createObjectURL(zipBlob);
             localSourceURL = true;
 
-            settings = (source as ExtendedFileList).settings;
+            const supplied = (source as ExtendedFileList).settings;
+            if (supplied) {
+                settings = Object.assign(Object.create(Object.getPrototypeOf(supplied)), supplied);
+            }
         }
 
         if (zipBlob) {
@@ -126,7 +129,7 @@ export class ZipLoader {
         const requiredFilePaths: string[] = [];
 
         // only consume the files defined in settings
-        for (const definedFile of settings.getDefinedFiles()) {
+        for (const definedFile of new Set(settings.getDefinedFiles())) {
             const rawPath = rawPathsByPath.get(resolveUrl(settings.url, definedFile));
 
             if (rawPath !== undefined) {

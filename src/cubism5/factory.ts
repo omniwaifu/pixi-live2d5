@@ -37,45 +37,37 @@ Live2DFactory.registerRuntime({
     createCoreModel(data: ArrayBuffer, options?: Live2DFactoryOptions): CubismModel {
         const moc = CubismMoc.create(data, !!options?.checkMocConsistency);
 
+        if (!moc) throw new Error("Cubism could not create the moc.");
+
         try {
             const model = moc.createModel();
-
-            // store the moc instance so we can reference it later
-            (model as any).__moc = moc;
-
-            return model;
-        } catch (e) {
-            try {
-                moc.release();
-            } catch {
-                // TODO: handle this error
-            }
-
-            throw e;
+            if (!model) throw new Error("Cubism could not create the model.");
+            return Object.assign(model, { __moc: moc });
+        } catch (error) {
+            moc.release();
+            throw error;
         }
     },
 
     createInternalModel(
-        coreModel: CubismModel,
+        coreModel: CubismModel & { __moc?: CubismMoc },
         settings: Cubism5ModelSettings,
         options?: Live2DFactoryOptions,
     ): Cubism5InternalModel {
-        const model = new Cubism5InternalModel(coreModel, settings, options);
-
-        const coreModelWithMoc = coreModel as { __moc?: CubismMoc };
-
-        if (coreModelWithMoc.__moc) {
-            // transfer the moc to InternalModel, because the coreModel will
-            // probably have been set to undefined when we receive the "destroy" event
-            (model as any).__moc = coreModelWithMoc.__moc;
-
-            delete coreModelWithMoc.__moc;
-
-            // release the moc when destroying
-            model.once("destroy", releaseMoc);
+        // The factory owns the allocation until the wrapper finishes construction.
+        try {
+            const model = new Cubism5InternalModel(coreModel, settings, options);
+            delete coreModel.__moc;
+            return model;
+        } catch (error) {
+            if (coreModel.__moc) {
+                coreModel.__moc.deleteModel(coreModel);
+                coreModel.__moc.release();
+            } else {
+                coreModel.release();
+            }
+            throw error;
         }
-
-        return model;
     },
 
     createPhysics(coreModel: CubismModel, data: any): CubismPhysics {
@@ -90,7 +82,3 @@ Live2DFactory.registerRuntime({
         return CubismPose.create(buffer, byteLength);
     },
 });
-
-function releaseMoc(this: Cubism5InternalModel) {
-    ((this as any).__moc as CubismMoc | undefined)?.release();
-}

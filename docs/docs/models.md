@@ -98,7 +98,7 @@ URL is required in all cases, because resource loaders rely on the model's URL t
 In case you want to participate in the creation, there's a synchronous creation
 method: `Live2DModel.fromSync(source, options)`.
 
-This method immediately returns a `Live2DModel` instance, whose resources have **not** been loaded yet. That means you can't manipulate or render this model - until the `load` event has been emitted.
+This method immediately returns a `Live2DModel` instance, whose resources have **not** been loaded yet. Wait for `ready` before rendering, or `load` to include optional resources.
 
 ```js
 // no `await` here since it's not a Promise
@@ -122,10 +122,10 @@ const model = Live2DModel.fromSync("shizuku.model3.json");
 
 model.once("settingsJSONLoaded", (json) => {
     // e.g. customize the layout before it's applied to the model
-    json.layout = {
-        ...json.layout,
-        width: 2,
-        height: 2,
+    json.Layout = {
+        ...json.Layout,
+        Width: 2,
+        Height: 2,
     };
 });
 
@@ -206,6 +206,25 @@ fromSync --> new["new Live2DModel()"] ------> Live2DModel
 Live2DModel --> isReady{All but optional resources loaded?} --> |"#quot;ready#quot;"| isLoaded{All resources loaded?} --> |"#quot;loaded#quot;"| Finish([Finish])
 ```
 
+## Rendering and resource ownership
+
+The model applies its own alpha and inherited Pixi alpha through Cubism's model color. Cubism
+applies this during drawing, so overlapping drawables can look different from a fade of the final
+composite. Use a Pixi alpha filter for a single fade of the flattened model.
+
+The first render starts shader loading. A failed asynchronous load rejects `internalModel.shaderReady`
+and emits `shaderLoadError` on the Cubism 5 internal model. Subsequent draws report the error until
+you retry. After correcting the shader path or network problem, call
+`await model.internalModel.retryShaderLoad()` on that Cubism 5 instance before rendering again.
+A new model on the same context can also retry. Models share a successful shader load per context.
+
+Calling `model.destroy()` multiple times is safe. The model releases textures from uploaded files,
+ZIP archives and explicit `crossOrigin` image loads. The latter use a private image per URL and
+model so they do not change Pixi's global loader preferences. Other textures belong to Pixi
+`Assets`, including caller-supplied blob URLs. Even `destroy({ texture: true })` leaves those
+textures available to other models and sprites. The host can use `Assets.unload(url)` once all
+consumers are finished. Pixi's destruction options still apply to children.
+
 ## Updating a model
 
 To make a Live2D model "live", it needs to be updated at every frame. This is done by calling `model.update(deltaTime)` and there are two ways to do it.
@@ -222,14 +241,10 @@ import * as PIXI from "pixi.js";
 window.PIXI = PIXI;
 ```
 
-Otherwise, you need to manually register the `Ticker` and `TickerPlugin`:
+Alternatively, pass the application's ticker directly.
 
 ```js
-import { Application } from "@pixi/app";
-import { Ticker, TickerPlugin } from "@pixi/ticker";
-
-Application.registerPlugin(TickerPlugin);
-Live2DModel.registerTicker(Ticker);
+const model = await Live2DModel.from("shizuku.model3.json", { ticker: app.ticker });
 ```
 
 ### Updating manually
@@ -239,13 +254,14 @@ To manually update the model, you need to first disable the `autoUpdate` option,
 Using Ticker:
 
 ```js
-import { Ticker } from "@pixi/ticker";
+import { Ticker } from "pixi.js";
 
 const model = await Live2DModel.from("shizuku.model3.json", { autoUpdate: false });
 
 const ticker = new Ticker();
 
 ticker.add(() => model.update(ticker.elapsedMS));
+ticker.start();
 ```
 
 Using `requestAnimationFrame()`:

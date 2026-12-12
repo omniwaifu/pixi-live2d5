@@ -43,7 +43,7 @@ describe("Cubism 5 browser smoke", () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
-        app?.destroy(true);
+        app?.destroy(true, { children: true });
         document.body.innerHTML = "";
     });
 
@@ -483,7 +483,7 @@ describe("createTexture with real Mao textures", () => {
         await PIXI.Assets.unload(loadedURLs.splice(0));
         objectURLs.splice(0).forEach((url) => URL.revokeObjectURL(url));
         vi.restoreAllMocks();
-        app?.destroy(true);
+        app?.destroy(true, { children: true });
     });
 
     it("loads an extensionless Blob URL into a texture that renders pixels", async () => {
@@ -501,26 +501,20 @@ describe("createTexture with real Mao textures", () => {
         expect(visiblePixelCount(renderTexturePixels(texture))).toBeGreaterThan(100);
     });
 
-    it.each([true, false])(
-        "loads a usable texture again after the previous one was destroyed (destroySource: %s)",
-        async (destroySource) => {
-            const textureURL = await maoTextureURL();
-            vi.spyOn(console, "warn").mockImplementation(() => {});
+    it("reloads a usable texture after its owner unloads the asset", async () => {
+        const textureURL = await maoTextureURL();
+        const first = await createTexture(textureURL);
+        const firstPixels = renderTexturePixels(first);
+        await PIXI.Assets.unload(textureURL);
+        expect(first.destroyed).toBe(true);
 
-            const first = await createTexture(textureURL);
-            loadedURLs.push(textureURL);
-            const firstPixels = renderTexturePixels(first);
-
-            first.destroy(destroySource);
-
-            const second = await createTexture(textureURL);
-
-            expect(second.destroyed).toBe(false);
-            expect(second.width).toBeGreaterThan(0);
-            expect(visiblePixelCount(firstPixels)).toBeGreaterThan(100);
-            expect(renderTexturePixels(second)).toEqual(firstPixels);
-        },
-    );
+        const second = await createTexture(textureURL);
+        loadedURLs.push(textureURL);
+        expect(second.destroyed).toBe(false);
+        expect(second.width).toBeGreaterThan(0);
+        expect(visiblePixelCount(firstPixels)).toBeGreaterThan(100);
+        expect(renderTexturePixels(second)).toEqual(firstPixels);
+    });
 
     async function maoTextureURL(): Promise<string> {
         const settings = await (await fetch(MODEL_URL)).json();

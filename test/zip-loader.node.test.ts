@@ -177,16 +177,18 @@ describe("ZipLoader", () => {
         const resolved: Record<string, string> = {};
 
         try {
-            await FileLoader.factory(
-                { source: files, live2dModel: model, options: {} } satisfies Live2DFactoryContext,
-                async () => {
-                    for (const file of ["m.moc3", ...textures]) {
-                        const blob = resolveObjectURL(settings.resolveURL(file));
-                        if (!blob) throw new Error("Object URL is not alive for " + file);
-                        resolved[file] = await blob.text();
-                    }
-                },
-            );
+            const context: Live2DFactoryContext = {
+                source: files,
+                live2dModel: model,
+                options: {},
+            };
+            await FileLoader.factory(context, async () => {
+                for (const file of ["m.moc3", ...textures]) {
+                    const blob = resolveObjectURL(context.source.resolveURL(file));
+                    if (!blob) throw new Error("Object URL is not alive for " + file);
+                    resolved[file] = await blob.text();
+                }
+            });
         } finally {
             model.destroy();
         }

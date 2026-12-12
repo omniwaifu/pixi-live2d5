@@ -14,7 +14,7 @@ const hitAreaFrames = new HitAreaFrames();
 model.addChild(hitAreaFrames);
 ```
 
-This class depends on `@pixi/graphics` and `@pixi/text`, therefore it's excluded from the main bundle to avoid involving unnecessary dependency.
+This helper uses PixiJS graphics and text.
 
 You can import it from the `extra` bundle.
 
@@ -24,7 +24,7 @@ import { HitAreaFrames } from "pixi-live2d5/extra";
 
 ## Loading model from uploaded files (experimental)
 
-`Live2DModel` can be created from an array of `File`s. Each `File` must have a [`webkitRelativePath`](https://developer.mozilla.org/en-US/docs/Web/API/File/webkitRelativePath) property that represents relative path of the file.
+`Live2DModel` can be created from a browser `FileList` or an array of `File`s. Each `File` must have a [`webkitRelativePath`](https://developer.mozilla.org/en-US/docs/Web/API/File/webkitRelativePath) property that represents relative path of the file.
 
 !!! warning "Trusted assets only"
     The upload loader resolves and renders the files it is given; it is not a model sandbox. Applications that
@@ -53,7 +53,7 @@ Source files are handled by an internal helper `FileLoader`.
 
     From given files, it looks for a `.model3.json` settings file, then creates a lookup table for resource files defined in the settings, where the keys are the file paths and the values are their [object URLs](https://developer.mozilla.org/en-US/docs/Web/API/URL/createObjectURL).
 
-    Then, it overrides the `model.modelSettings.resolveURL()` method so that the resource files can be resolved to corresponding `File`s using the lookup table.
+    Then, it overrides the `model.internalModel.settings.resolveURL()` method so that the resource files can be resolved to corresponding `File`s using the lookup table.
 
 If given files include more than one settings file, only the first one will be chosen. To use another one, you need to manually create a `ModelSettings`, and attach it to the array:
 
@@ -73,7 +73,7 @@ const files = [
 const settingsFile = files.find((file) => file.name === "shizuku-special.model3.json");
 
 // read JSON from the file
-const settingsJSON = await fetch(URL.createObjectURL(settingsFile)).then((res) => res.json());
+const settingsJSON = JSON.parse(await settingsFile.text());
 
 // don't forget to specify url!
 settingsJSON.url = settingsFile.webkitRelativePath;
@@ -84,7 +84,7 @@ files.settings = new Cubism5ModelSettings(settingsJSON);
 const model = await Live2DModel.from(files);
 ```
 
-If given files include no settings file, an error will be thrown.
+If you provide neither a settings file nor explicit settings, loading fails. The loader assigns the upload key and releases its object URLs and textures when the model is destroyed.
 
 ## Loading model from a zip file (experimental)
 

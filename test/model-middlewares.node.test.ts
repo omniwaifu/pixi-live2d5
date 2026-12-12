@@ -116,7 +116,7 @@ describe("model setup cancellation", () => {
     });
 
     afterEach(async () => {
-        // settle everything so the global texture queue can't block later tests
+        // Release deferred resources after each cancellation test.
         for (const load of loads.values()) load.resolve({});
         // one full event-loop turn lets Node report any rejection left unhandled
         await new Promise((resolve) => setImmediate(resolve));
@@ -213,12 +213,16 @@ describe("model setup cancellation", () => {
 
         pending(MOC).resolve(new ArrayBuffer(8));
         await modelLoaded.promise;
+        await pending(TEXTURE_URL).requested;
+        // Let setup reach its texture wait, then leave that request stalled.
+        await new Promise((resolve) => setImmediate(resolve));
         model.destroy();
+        await expect(setup).rejects.toThrow(CANCELED);
         pending(TEXTURE_URL).resolve(texture);
         pending(POSE).resolve({});
         pending(PHYSICS).resolve({});
 
-        await expect(setup).rejects.toThrow(CANCELED);
+        await new Promise((resolve) => setImmediate(resolve));
         expect(internalModels[0]!.destroyed).toBe(true);
         expect(model.textures).toEqual([]);
         expect(optionalFactoryCalls).toEqual([]);

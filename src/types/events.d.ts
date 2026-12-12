@@ -8,6 +8,9 @@ export interface Live2DModelEvents {
      * @param - The names of *hit* hit areas.
      */
     hit: [string[]];
+    destroy: [];
+    poseLoadError: [Error];
+    physicsLoadError: [Error];
 
     /**
      * @event - The settings JSON has been loaded.
@@ -57,44 +60,22 @@ export interface Live2DModelEvents {
 }
 
 export interface MotionManagerEvents<Motion = any> {
-    /**
-     * @event - A Motion has been loaded.
-     * @param - The Motion instance, varies in different Cubism version.
-     */
-    motionLoaded: [Motion];
-
-    /**
-     * @event - An error occurs when loading a Motion.
-     * @param - The error.
-     */
-    motionLoadError: [unknown];
-
-    /**
-     * @event - Before destroyed.
-     */
+    motionLoaded: [group: string, index: number, motion: Motion];
+    motionLoadError: [group: string, index: number, error: unknown];
+    motionStart: [group: string, index: number, audio: HTMLAudioElement | undefined];
+    motionFinish: [];
+    [event: `motion:${string}`]: [];
     destroy: [];
 }
 
 export interface ExpressionManagerEvents<Expression = any> {
-    /**
-     * @event - An Expression has been loaded.
-     * @param - The Expression instance, varies in different Cubism version.
-     */
-    expressionLoaded: [Expression];
-
-    /**
-     * @event - An error occurs when loading an Expression.
-     * @param - The error.
-     */
-    expressionLoadError: [unknown];
-
-    /**
-     * @event - Before destroyed.
-     */
+    expressionLoaded: [index: number, expression: Expression];
+    expressionLoadError: [index: number, error: unknown];
     destroy: [];
 }
 
 export interface InternalModelEvents {
+    shaderLoadError: [Error];
     /**
      * @event - Before the model's parameters are updated by the motion.
      */

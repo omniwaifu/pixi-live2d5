@@ -30,8 +30,7 @@ export type ExtendedFileList = File[] & { settings?: ModelSettings };
  * it only contains a middleware for the Live2DFactory.
  */
 export class FileLoader {
-    // will be set by Live2DFactory
-    private static live2dFactory: typeof Live2DFactory;
+    private static nextUpload = 0;
 
     /**
      * Stores all the object URLs of uploaded files.
@@ -66,14 +65,16 @@ export class FileLoader {
     static factory: Middleware<Live2DFactoryContext> = async (context, next) => {
         if (Array.isArray(context.source) && context.source[0] instanceof File) {
             const files = context.source as File[];
-            let settings = (files as ExtendedFileList).settings;
+            const supplied = (files as ExtendedFileList).settings;
+            // Never replace a caller's resolver. The same selection can be loaded
+            // concurrently, and each model needs its own map and lifetime.
+            const settings: ModelSettings = supplied
+                ? Object.assign(Object.create(Object.getPrototypeOf(supplied)), supplied)
+                : await FileLoader.createSettings(files);
 
-            if (!settings) {
-                settings = await FileLoader.createSettings(files);
-            } else if (!settings._objectURL) {
-                throw new Error('"_objectURL" must be specified in ModelSettings');
+            if (!settings._objectURL || FileLoader.filesMap[settings._objectURL]) {
+                settings._objectURL = "upload://" + FileLoader.nextUpload++;
             }
-
             const objectURL = settings._objectURL;
             let cleaned = false;
             const cleanup = () => {
@@ -90,6 +91,7 @@ export class FileLoader {
                 settings.validateFiles(files.map((file) => normalizePath(file.webkitRelativePath)));
 
                 await FileLoader.upload(files, settings);
+                context.uploadedURLs = new Set(Object.values(FileLoader.filesMap[objectURL]!));
 
                 // override the default method to resolve URL from uploaded files
                 settings.resolveURL = function (url) {
@@ -140,7 +142,7 @@ export class FileLoader {
 
         try {
             // only consume the files defined in settings
-            for (const definedFile of settings.getDefinedFiles()) {
+            for (const definedFile of new Set(settings.getDefinedFiles())) {
                 const actualFile = filesByPath.get(resolveUrl(settings.url, definedFile));
 
                 if (actualFile) {

@@ -1,42 +1,46 @@
-import { Assets, type Texture } from "pixi.js";
+import { Assets, Texture } from "pixi.js";
+import { logger } from "@/utils";
 
-let textureLoadQueue = Promise.resolve();
+interface TextureOptions {
+    crossOrigin?: string;
+    uploaded?: boolean;
+    signal?: AbortSignal;
+}
 
-export function createTexture(
-    url: string,
-    options: { crossOrigin?: string } = {},
-): Promise<Texture> {
-    const loadTexture = async () => {
-        const parsersWithCrossOrigin = ((Assets.loader as any)?.parsers ?? []).filter(
-            (parser: any) => parser?.config && "crossOrigin" in parser.config,
-        );
-        const previousCrossOrigins = parsersWithCrossOrigin.map((parser: any) => ({
-            parser,
-            crossOrigin: parser.config.crossOrigin,
-        }));
-
-        if (options.crossOrigin !== undefined) {
-            Assets.setPreferences({ crossOrigin: options.crossOrigin } as any);
-        }
-
+export async function createTexture(url: string, options: TextureOptions = {}): Promise<Texture> {
+    const { crossOrigin, signal, uploaded } = options;
+    if (crossOrigin !== undefined) {
+        // Pixi's parser preference is process-wide, and its bitmap path ignores
+        // crossOrigin. Keep explicit credentials local to this image and model.
+        const image = new Image();
+        image.crossOrigin = crossOrigin;
+        const cancel = () => image.removeAttribute("src");
+        signal?.addEventListener("abort", cancel, { once: true });
         try {
-            // Force the texture parser: extensionless URLs (e.g. Blob URLs) can't be inferred.
-            return await Assets.load<Texture>({ src: url, parser: "texture" });
+            image.src = url;
+            await image.decode();
+            signal?.throwIfAborted();
+            const texture = Texture.from(image, true);
+            signal?.addEventListener("abort", () => texture.destroy(true), { once: true });
+            return texture;
         } finally {
-            previousCrossOrigins.forEach(({ parser, crossOrigin }) => {
-                parser.config.crossOrigin = crossOrigin;
-            });
+            signal?.removeEventListener("abort", cancel);
         }
-    };
+    }
 
-    // PixiJS v8 exposes crossOrigin as a global parser preference. Queue texture loads so
-    // per-model overrides do not leak into unrelated asset loads in the host app.
-    const queuedLoad = textureLoadQueue.then(loadTexture, loadTexture);
-
-    textureLoadQueue = queuedLoad.then(
-        () => undefined,
-        () => undefined,
-    );
-
-    return queuedLoad;
+    // Only FileLoader's unique object URLs belong to this model. Network URLs
+    // and caller-supplied blob URLs can have other consumers outside this library.
+    const texture = await Assets.load<Texture>({ src: url, parser: "texture" });
+    if (uploaded && signal) {
+        const unload = () => {
+            if (Assets.cache.has(url) && Assets.get(url) === texture) {
+                Assets.unload(url).catch((error) =>
+                    logger.warn("FileLoader", "Failed to unload texture", error),
+                );
+            }
+        };
+        if (signal.aborted) unload();
+        else signal.addEventListener("abort", unload, { once: true });
+    }
+    return texture;
 }

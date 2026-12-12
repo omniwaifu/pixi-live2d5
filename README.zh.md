@@ -21,7 +21,7 @@
 
 #### 要求
 
-- PixiJS：8.19 或更高的 8.x 版本
+- PixiJS：8.21.0 或更高的 8.x 版本
 - Cubism SDK for Web：R5（Framework 5-r.5，Core 6.0.1）
 - 浏览器：WebGL 2，ES6
 
@@ -116,8 +116,8 @@ window.PIXI = PIXI;
 
     // 交互
     model.on("hit", (hitAreas) => {
-        if (hitAreas.includes("body")) {
-            model.motion("tap_body");
+        if (hitAreas.includes("Body")) {
+            model.motion("TapBody");
         }
     });
 })();
