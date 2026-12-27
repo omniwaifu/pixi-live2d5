@@ -8,6 +8,7 @@ export default tseslint.config(
         ignores: [
             ".choir/**",
             ".venv-docs/**",
+            "build/**",
             "core/**",
             "coverage/**",
             "cubism/**",

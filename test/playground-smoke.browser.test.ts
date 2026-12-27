@@ -6,6 +6,7 @@ import * as PIXI from "pixi.js";
 import { CubismWebGLOffscreenManager } from "@cubism/rendering/cubismoffscreenmanager";
 import {
     CUBISM5_SHADER_FILES,
+    Cubism5ShaderLoadCancelledError,
     releaseCubism5Context,
     retainCubism5Context,
 } from "../src/cubism5/Cubism5ShaderLoader";
@@ -79,10 +80,10 @@ describe("Cubism 5 browser smoke", () => {
         app.render();
 
         const renderedPixels = readFramebuffer(app);
-        const requestedFiles = [...new Set(shaderResponses.map(({ file }) => file))].sort();
+        const requestedFiles = shaderResponses.map(({ file }) => file).sort();
 
+        expect(requestedFiles).toHaveLength(13);
         expect(requestedFiles).toEqual([...CUBISM5_SHADER_FILES].sort());
-        expect(shaderResponses.length).toBeGreaterThanOrEqual(CUBISM5_SHADER_FILES.length);
         expect(shaderResponses.every(({ status }) => status === 200)).toBe(true);
         expect(model.internalModel.shaderState).toBe("ready");
         expect(changedPixelCount(backgroundPixels, renderedPixels)).toBeGreaterThan(1_000);
@@ -108,7 +109,10 @@ describe("Cubism 5 browser smoke", () => {
         expect(model.internalModel.focusController.targetX).toBeGreaterThan(0);
     });
 
-    it("surfaces shader HTTP failures with the failing URL and status", async () => {
+    it.each([
+        ["HTTP 404", () => new Response("missing", { status: 404, statusText: "Not Found" })],
+        ["was empty", () => new Response("   ")],
+    ] as const)("includes the shader URL in the error (%s)", async (reason, response) => {
         const nativeFetch = globalThis.fetch.bind(globalThis);
         const failedFile = CUBISM5_SHADER_FILES[0];
 
@@ -116,7 +120,7 @@ describe("Cubism 5 browser smoke", () => {
             const url = new URL(getFetchURL(args[0]), location.href);
 
             if (url.pathname === SHADER_PATH + failedFile) {
-                return new Response("missing", { status: 404, statusText: "Not Found" });
+                return response();
             }
 
             return nativeFetch(...args);
@@ -126,19 +130,48 @@ describe("Cubism 5 browser smoke", () => {
         app.stage.addChild(model);
         app.render();
 
-        await expect(model.internalModel.shaderReady).rejects.toThrow(
-            new RegExp(`${failedFile}.*HTTP 404`),
-        );
+        const message = new RegExp(`${failedFile}.*${reason}`);
+        await expect(model.internalModel.shaderReady).rejects.toThrow(message);
         expect(model.internalModel.shaderState).toBe("error");
-        expect(() => app.render()).toThrow(new RegExp(`${failedFile}.*HTTP 404`));
+        expect(() => app.render()).toThrow(message);
     });
 
-    it("surfaces R5 shader compilation failures instead of accepting a blank model", async () => {
+    it("aborts a pending shader load only when its last model is destroyed", async () => {
+        const first = await createMaoModel();
+        const second = await createMaoModel();
+        app.stage.addChild(first, second);
+
+        const requests: AbortSignal[] = [];
+        const nativeFetch = globalThis.fetch.bind(globalThis);
+        vi.spyOn(globalThis, "fetch").mockImplementation((...args) => {
+            const url = new URL(getFetchURL(args[0]), location.href);
+            if (!url.pathname.startsWith(SHADER_PATH)) return nativeFetch(...args);
+
+            const signal = args[1]!.signal!;
+            requests.push(signal);
+            return new Promise<Response>((_, reject) => {
+                signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+        });
+
+        app.render();
+        const firstReady = first.internalModel.shaderReady;
+        const secondReady = second.internalModel.shaderReady;
+        expect(requests).toHaveLength(CUBISM5_SHADER_FILES.length);
+        first.destroy();
+        expect(requests.every((signal) => !signal.aborted)).toBe(true);
+        second.destroy();
+        expect(requests.every((signal) => signal.aborted)).toBe(true);
+        await expect(firstReady).rejects.toBeInstanceOf(Cubism5ShaderLoadCancelledError);
+        await expect(secondReady).rejects.toBeInstanceOf(Cubism5ShaderLoadCancelledError);
+    });
+
+    it("reports shader compilation failures and retries with fresh programs", async () => {
         const nativeFetch = globalThis.fetch.bind(globalThis);
         const failedFile = "vertshadersrc.vert";
 
         vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.spyOn(globalThis, "fetch").mockImplementation(async (...args) => {
+        const brokenShader = vi.spyOn(globalThis, "fetch").mockImplementation(async (...args) => {
             const url = new URL(getFetchURL(args[0]), location.href);
 
             if (url.pathname === SHADER_PATH + failedFile) {
@@ -155,6 +188,11 @@ describe("Cubism 5 browser smoke", () => {
         await expect(model.internalModel.shaderReady).rejects.toThrow(/shader compilation/i);
         expect(model.internalModel.shaderState).toBe("error");
         expect(() => app.render()).toThrow(/shader compilation/i);
+
+        brokenShader.mockRestore();
+        await expect(model.internalModel.retryShaderLoad()).resolves.toBeUndefined();
+        expect(model.internalModel.shaderState).toBe("ready");
+        expect(() => app.render()).not.toThrow();
     });
 
     it("rolls back a synchronous setup error and retries after configuration is fixed", async () => {
@@ -313,11 +351,13 @@ describe("Cubism 5 browser smoke", () => {
         const originalShaderReady = model.internalModel.shaderReady;
         const originalSecondShaderReady = second.internalModel.shaderReady;
         const nativeFetch = globalThis.fetch.bind(globalThis);
-        let restoredShaderRequests = 0;
+        const restoredShaderRequests: string[] = [];
 
         vi.spyOn(globalThis, "fetch").mockImplementation(async (...args) => {
             const url = new URL(getFetchURL(args[0]), location.href);
-            if (url.pathname.startsWith(SHADER_PATH)) restoredShaderRequests++;
+            if (url.pathname.startsWith(SHADER_PATH)) {
+                restoredShaderRequests.push(url.pathname.slice(SHADER_PATH.length));
+            }
 
             return nativeFetch(...args);
         });
@@ -342,7 +382,7 @@ describe("Cubism 5 browser smoke", () => {
         await expect(
             Promise.all([model.internalModel.shaderReady, second.internalModel.shaderReady]),
         ).resolves.toEqual([undefined, undefined]);
-        expect(restoredShaderRequests).toBe(CUBISM5_SHADER_FILES.length * 2);
+        expect(restoredShaderRequests.sort()).toEqual([...CUBISM5_SHADER_FILES].sort());
         app.render();
 
         expect(model.internalModel.shaderState).toBe("ready");

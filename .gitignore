@@ -37,4 +37,5 @@ yarn-debug.log*
 yarn-error.log*
 
 # Test snapshots
+.vitest/
 **/__image_snapshots__/

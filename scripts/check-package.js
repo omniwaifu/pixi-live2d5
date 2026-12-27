@@ -26,14 +26,35 @@ const entrypoints = [
     [`${packageName}/extra`, "HitAreaFrames", false],
 ];
 
-const consumerSource = `import { Cubism5ModelSettings, type MotionManager, type ExpressionManager } from "${packageName}";
+const consumerSource = `import {
+    Cubism5ModelSettings, Live2DFactory, type Live2DRuntime, type Cubism5InternalModel,
+    type MotionManager, type ExpressionManager
+} from "${packageName}";
 import { Live2DModel as Cubism5Live2DModel } from "${packageName}/cubism5";
 import { HitAreaFrames } from "${packageName}/extra";
 
 export function load(settings: Cubism5ModelSettings) {
     return Cubism5Live2DModel.from(settings);
 }
+export function observeModel(model: Cubism5Live2DModel<Cubism5InternalModel>) {
+    model.on("hit", areas => areas.map(area => area.toUpperCase()))
+        .once("modelLoaded", internal => internal.shaderReady)
+        .on("pointertap", event => event.global.x)
+        .on("custom-event", (value: number) => value.toFixed())
+        .focus(0, 0);
+    // @ts-expect-error hit delivers an array of names
+    model.on("hit", (areas: number) => areas.toFixed());
+    // @ts-expect-error modelLoaded delivers an internal model
+    model.once("modelLoaded", (name: string) => name.toUpperCase());
+    // @ts-expect-error Pixi's own pointer event must still be typed
+    model.on("pointertap", (event: number) => event.toFixed());
+    // @ts-expect-error hit requires an array of names
+    model.emit("hit", "Head");
+}
 export function observe(motions: MotionManager<{ duration: number }>, expressions: ExpressionManager<{ name: string }>) {
+    const runtime: Live2DRuntime | undefined = Live2DFactory.findRuntime(motions.settings);
+    Live2DFactory.loadMotion(motions, "Idle", 0).then(motion => motion?.duration.toFixed());
+    Live2DFactory.loadExpression(expressions, 0).then(expression => expression?.name.toUpperCase());
     motions.on("motionLoaded", (group, index, motion) => [group.toUpperCase(), index.toFixed(), motion.duration]);
     expressions.on("expressionLoaded", (index, expression) => [index.toFixed(), expression.name]);
     motions.on("motionLoadError", (group, index, error) => [group.toUpperCase(), index.toFixed(), error]);
@@ -112,11 +133,14 @@ for (const [specifier, exportName, isModelClass] of ${JSON.stringify(entrypoints
             root ??= entry;
             assert.equal(entry.VERSION, ${JSON.stringify(manifest.version)});
             assert.equal(entry.Live2DModel, root.Live2DModel);
+            assert.equal(entry.Live2DFactory, root.Live2DFactory);
             assert.equal(entry.config, root.config);
             const settings = new root.Cubism5ModelSettings({
                 url: "model.model3.json", FileReferences: { Moc: "model.moc3", Textures: ["texture.png"] }
             });
-            assert.ok(entry.Live2DFactory.findRuntime(settings));
+            assert.equal(entry.Live2DFactory.findRuntime(settings)?.version, 5);
+            assert.equal(typeof entry.Live2DFactory.loadMotion, "function");
+            assert.equal(typeof entry.Live2DFactory.loadExpression, "function");
             assert.equal(typeof value.from, "function", \`must export \${exportName}.from\`);
         }
 
@@ -190,6 +214,7 @@ function main() {
                 "declarations",
                 [
                     tscPath,
+                    "--strict",
                     "--noEmit",
                     "--incremental",
                     "false",

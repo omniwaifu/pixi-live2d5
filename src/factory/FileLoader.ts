@@ -1,8 +1,8 @@
 import type { ModelSettings } from "@/cubism-common";
-import type { Live2DFactoryContext } from "@/factory";
-import { Live2DFactory } from "@/factory";
+import type { Live2DFactoryContext } from "./Live2DFactory";
 import { normalizePath, resolveUrl } from "@/utils/url";
 import type { Middleware } from "@/utils/middleware";
+import { runtimeRegistry } from "./runtime";
 
 declare global {
     interface File {
@@ -177,7 +177,7 @@ export class FileLoader {
 
         settingsJSON.url = settingsFile.webkitRelativePath;
 
-        const runtime = Live2DFactory.findRuntime(settingsJSON);
+        const runtime = runtimeRegistry.find(settingsJSON);
 
         if (!runtime) {
             throw new Error("Unknown settings JSON");

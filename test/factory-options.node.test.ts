@@ -24,7 +24,7 @@ describe("createInternalModel middleware", () => {
         const runtime = {
             version: 5,
             ready: vi.fn(),
-            test: vi.fn(),
+            test: (source: unknown) => source === settings,
             isValidMoc: vi.fn().mockReturnValue(true),
             createModelSettings: vi.fn(),
             createCoreModel,
@@ -32,9 +32,8 @@ describe("createInternalModel middleware", () => {
             createPose: vi.fn(),
             createPhysics: vi.fn(),
         };
-        const findRuntimeSpy = vi
-            .spyOn(Live2DFactory, "findRuntime")
-            .mockReturnValue(runtime as any);
+        const originalRuntimes = Live2DFactory.runtimes;
+        Live2DFactory.runtimes = [runtime];
 
         const context = {
             settings,
@@ -42,13 +41,15 @@ describe("createInternalModel middleware", () => {
             live2dModel: {} as any,
         } as any;
 
-        await createInternalModel(context, async () => {});
+        try {
+            await createInternalModel(context, async () => {});
 
-        expect(loadSpy).toHaveBeenCalledOnce();
-        expect(createCoreModel).toHaveBeenCalledWith(modelData, { checkMocConsistency: true });
-        expect(context.internalModel).toBe(internalModel);
-
-        loadSpy.mockRestore();
-        findRuntimeSpy.mockRestore();
+            expect(loadSpy).toHaveBeenCalledOnce();
+            expect(createCoreModel).toHaveBeenCalledWith(modelData, { checkMocConsistency: true });
+            expect(context.internalModel).toBe(internalModel);
+        } finally {
+            loadSpy.mockRestore();
+            Live2DFactory.runtimes = originalRuntimes;
+        }
     });
 });

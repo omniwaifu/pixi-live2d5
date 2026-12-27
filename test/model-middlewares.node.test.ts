@@ -71,6 +71,7 @@ describe("model setup cancellation", () => {
     const unhandledRejections: unknown[] = [];
     const onUnhandledRejection = (reason: unknown) => unhandledRejections.push(reason);
     const originalLoaderMiddlewares = Live2DLoader.middlewares;
+    const originalRuntimes = Live2DFactory.runtimes;
     let texture: FakeTexture;
     let afterInternalModelCreated: (() => void) | undefined;
 
@@ -104,7 +105,7 @@ describe("model setup cancellation", () => {
     beforeEach(() => {
         texture = new FakeTexture();
         process.on("unhandledRejection", onUnhandledRejection);
-        vi.spyOn(Live2DFactory, "findRuntime").mockReturnValue(runtime);
+        Live2DFactory.runtimes = [runtime];
         vi.spyOn(Assets, "load").mockImplementation(((asset: string | { src: string }) =>
             startLoading(typeof asset === "string" ? asset : asset.src)) as typeof Assets.load);
         vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -123,6 +124,7 @@ describe("model setup cancellation", () => {
 
         process.off("unhandledRejection", onUnhandledRejection);
         Live2DLoader.middlewares = originalLoaderMiddlewares;
+        Live2DFactory.runtimes = originalRuntimes;
         vi.restoreAllMocks();
         loads.clear();
         coreModels.length = 0;

@@ -1,11 +1,11 @@
 import type { ModelSettings } from "@/cubism-common";
 import type { Live2DFactoryContext } from "@/factory/Live2DFactory";
-import type { Live2DFactory } from "@/factory/Live2DFactory";
 import { Live2DLoader } from "@/factory/Live2DLoader";
 import { logger } from "@/utils";
 import { normalizePath, resolveUrl } from "@/utils/url";
 import type { Middleware } from "@/utils/middleware";
 import type { ExtendedFileList } from "./FileLoader";
+import { runtimeRegistry } from "./runtime";
 
 type ZipReader = any;
 
@@ -16,9 +16,6 @@ type ZipReader = any;
  * it only contains a middleware for the Live2DFactory.
  */
 export class ZipLoader {
-    // will be set by Live2DFactory
-    private static live2dFactory: typeof Live2DFactory;
-
     static ZIP_PROTOCOL = "zip://";
     static uid = 0;
 
@@ -173,7 +170,7 @@ export class ZipLoader {
 
         settingsJSON.url = settingsFilePath;
 
-        const runtime = ZipLoader.live2dFactory.findRuntime(settingsJSON);
+        const runtime = runtimeRegistry.find(settingsJSON);
 
         if (!runtime) {
             throw new Error("Unknown settings JSON");

@@ -5,6 +5,7 @@ import { Cubism5ExpressionManager } from "@/cubism5/Cubism5ExpressionManager";
 import type { Cubism5ModelSettings } from "@/cubism5/Cubism5ModelSettings";
 import type { CubismIdHandle } from "@cubism/id/cubismid";
 import { CubismFramework } from "@cubism/live2dcubismframework";
+import type { CubismModel } from "@cubism/model/cubismmodel";
 import { CubismMotion } from "@cubism/motion/cubismmotion";
 import { CubismMotionJson } from "@cubism/motion/cubismmotionjson";
 import { CubismMotionQueueManager } from "@cubism/motion/cubismmotionqueuemanager";
@@ -19,7 +20,7 @@ export class Cubism5MotionManager extends MotionManager<any, Cubism5MotionDefini
 
     readonly motionDataType = "text";
 
-    readonly queueManager: any = new CubismMotionQueueManager();
+    readonly queueManager = new CubismMotionQueueManager();
 
     declare readonly settings: Cubism5ModelSettings;
 
@@ -47,7 +48,7 @@ export class Cubism5MotionManager extends MotionManager<any, Cubism5MotionDefini
             this.expressionManager = new Cubism5ExpressionManager(this.settings, options);
         }
 
-        this.queueManager.setEventCallback((caller, eventValue, customData) => {
+        this.queueManager.setEventCallback((_caller, eventValue) => {
             this.emit(`motion:${eventValue}`);
         });
     }
@@ -109,7 +110,7 @@ export class Cubism5MotionManager extends MotionManager<any, Cubism5MotionDefini
         return definition.Sound;
     }
 
-    protected updateParameters(model: object, now: DOMHighResTimeStamp): boolean {
+    protected updateParameters(model: CubismModel, now: DOMHighResTimeStamp): boolean {
         return this.queueManager.doUpdateMotion(model, now);
     }
 

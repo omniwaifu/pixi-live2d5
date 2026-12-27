@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from "fs";
+import shaderFiles from "../src/cubism5/shader-files.json" with { type: "json" };
 import { installAssets } from "./install-assets.js";
 import { createHash } from "crypto";
 import JSZip from "jszip";
@@ -12,21 +13,6 @@ const shaderDir = resolve(__dirname, "../public/cubism5/shaders") + "/";
 const cubismVersion = "5-r.5";
 // Locally observed for reproducibility; Live2D does not publish this archive checksum.
 const cubismArchiveSha256 = "67064a7fb1812cf502f5c4a03bfe12cc638c75a621bb4acf06bb28763df06ba0";
-const shaderFiles = [
-    "fragshadersrcalphablend.frag",
-    "fragshadersrccolorblend.frag",
-    "fragshadersrccopy.frag",
-    "fragshadersrcmaskinvertedpremultipliedalpha.frag",
-    "fragshadersrcmaskpremultipliedalpha.frag",
-    "fragshadersrcpremultipliedalpha.frag",
-    "fragshadersrcpremultipliedalphablend.frag",
-    "fragshadersrcsetupmask.frag",
-    "vertshadersrc.vert",
-    "vertshadersrcblend.vert",
-    "vertshadersrccopy.vert",
-    "vertshadersrcmasked.vert",
-    "vertshadersrcsetupmask.vert",
-];
 
 const assets = [
     {
@@ -41,7 +27,7 @@ const assets = [
                 entryFile: `CubismSdkForWeb-${cubismVersion}/Core/live2dcubismcore.d.ts`,
                 outputFile: coreDir + "live2dcubismcore.d.ts",
             },
-            ...shaderFiles.map((file) => ({
+            ...Object.values(shaderFiles).map((file) => ({
                 entryFile: `CubismSdkForWeb-${cubismVersion}/Framework/Shaders/WebGL/${file}`,
                 outputFile: shaderDir + file,
             })),

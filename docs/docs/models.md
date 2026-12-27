@@ -212,11 +212,14 @@ The model applies its own alpha and inherited Pixi alpha through Cubism's model 
 applies this during drawing, so overlapping drawables can look different from a fade of the final
 composite. Use a Pixi alpha filter for a single fade of the flattened model.
 
-The first render starts shader loading. A failed asynchronous load rejects `internalModel.shaderReady`
+The first render fetches each shader file once. Models on the same WebGL context share the downloads
+and compiled programs. Restoring a lost context starts one new load for all its models.
+
+A failed asynchronous load rejects `internalModel.shaderReady`
 and emits `shaderLoadError` on the Cubism 5 internal model. Subsequent draws report the error until
 you retry. After correcting the shader path or network problem, call
 `await model.internalModel.retryShaderLoad()` on that Cubism 5 instance before rendering again.
-A new model on the same context can also retry. Models share a successful shader load per context.
+A new model on the same context can also retry.
 
 Calling `model.destroy()` multiple times is safe. The model releases textures from uploaded files,
 ZIP archives and explicit `crossOrigin` image loads. The latter use a private image per URL and

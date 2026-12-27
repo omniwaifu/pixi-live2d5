@@ -3,14 +3,14 @@ import { Cubism5ModelSettings } from "@/cubism5/Cubism5ModelSettings";
 import { toCubismJsonBuffer } from "@/cubism5/serialization";
 import { cubism5Ready } from "@/cubism5/setup";
 import type { Live2DFactoryOptions } from "@/factory/Live2DFactory";
-import { Live2DFactory } from "@/factory/Live2DFactory";
+import { runtimeRegistry } from "@/factory/runtime";
 import { CubismPose } from "@cubism/effect/cubismpose";
 import { CubismMoc } from "@cubism/model/cubismmoc";
 import type { CubismModel } from "@cubism/model/cubismmodel";
 import { CubismPhysics } from "@cubism/physics/cubismphysics";
 import type { Cubism5ModelJSON } from "./types";
 
-Live2DFactory.registerRuntime({
+runtimeRegistry.register({
     version: 5,
     expressionDataType: "text",
 

@@ -1,11 +1,11 @@
 import type { Live2DModel } from "@/Live2DModel";
-import { ModelSettings } from "@/cubism-common";
+import { ModelSettings } from "@/cubism-common/ModelSettings";
 import type { Live2DFactoryContext } from "@/factory/Live2DFactory";
-import { Live2DFactory } from "@/factory/Live2DFactory";
 import { Live2DLoader } from "@/factory/Live2DLoader";
 import { createTexture } from "@/factory/texture";
 import { logger } from "@/utils";
 import type { Middleware } from "@/utils/middleware";
+import { runtimeRegistry } from "./runtime";
 
 const TAG = "Live2DFactory";
 
@@ -50,7 +50,7 @@ export const jsonToSettings: Middleware<Live2DFactoryContext> = async (context, 
 
         return next();
     } else if (typeof context.source === "object") {
-        const runtime = Live2DFactory.findRuntime(context.source);
+        const runtime = runtimeRegistry.find(context.source);
 
         if (runtime) {
             const settings = runtime.createModelSettings(context.source);
@@ -67,7 +67,7 @@ export const jsonToSettings: Middleware<Live2DFactoryContext> = async (context, 
 
 export const waitUntilReady: Middleware<Live2DFactoryContext> = (context, next) => {
     if (context.settings) {
-        const runtime = Live2DFactory.findRuntime(context.settings);
+        const runtime = runtimeRegistry.find(context.settings);
 
         if (runtime) {
             return runtime.ready().then(next);
@@ -93,7 +93,7 @@ export const setupOptionals: Middleware<Live2DFactoryContext> = async (context, 
         assertNotDestroyed(live2dModel);
 
         const settings = context.settings!;
-        const runtime = Live2DFactory.findRuntime(settings);
+        const runtime = runtimeRegistry.find(settings);
 
         if (runtime) {
             const tasks: Promise<void>[] = [];
@@ -238,7 +238,7 @@ export const createInternalModel: Middleware<Live2DFactoryContext> = async (cont
     const settings = context.settings;
 
     if (settings instanceof ModelSettings) {
-        const runtime = Live2DFactory.findRuntime(settings);
+        const runtime = runtimeRegistry.find(settings);
 
         if (!runtime) {
             throw new TypeError("Unknown model settings.");

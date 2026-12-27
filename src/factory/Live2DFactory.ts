@@ -1,7 +1,5 @@
 import type { Live2DModel, Live2DModelOptions } from "@/Live2DModel";
 import type { InternalModel, ModelSettings } from "@/cubism-common";
-import { ExpressionManager, MotionManager } from "@/cubism-common";
-import { Live2DLoader } from "@/factory/Live2DLoader";
 import {
     assertNotDestroyed,
     createInternalModel,
@@ -14,9 +12,13 @@ import {
 import { logger } from "@/utils";
 import type { Middleware } from "@/utils/middleware";
 import { runMiddlewares } from "@/utils/middleware";
-import type { JSONObject } from "../types/helpers";
+import { animationTasks, loadExpression, loadMotion, releaseTasks } from "./animation-loader";
+import { runtimeRegistry, type Live2DRuntime } from "./runtime";
 import { FileLoader } from "./FileLoader";
 import { ZipLoader } from "./ZipLoader";
+
+export type { AnimationLoadTasks } from "./animation-loader";
+export type { Live2DRuntime } from "./runtime";
 
 export interface Live2DFactoryOptions extends Live2DModelOptions {
     /**
@@ -58,82 +60,6 @@ export interface Live2DFactoryContext {
 }
 
 /**
- * Represents a Cubism version.
- */
-export interface Live2DRuntime {
-    /**
-     * The version number. Higher version takes priority when matching the runtime.
-     */
-    version: number;
-
-    /**
-     * Checks if the source belongs to this runtime.
-     * @param source - Either a settings JSON object or a ModelSettings instance.
-     * @return True if the source belongs to this runtime.
-     */
-    test(source: any): boolean;
-
-    // TODO: remove
-    ready(): Promise<void>;
-
-    /**
-     * Indicates how expression files should be loaded.
-     * @default "json"
-     */
-    expressionDataType?: "json" | "text";
-
-    /**
-     * Checks if the data is a valid moc to create the core model.
-     * @param modelData - The moc content.
-     * @return True if the data is valid.
-     */
-    isValidMoc(modelData: ArrayBuffer): boolean;
-
-    /**
-     * Creates a ModelSettings.
-     * @param json - The settings JSON object.
-     * @return Created ModelSettings.
-     */
-    createModelSettings(json: JSONObject): ModelSettings;
-
-    /**
-     * Creates a core model.
-     * @param data - Content of the moc file.
-     * @return Created core model.
-     */
-    createCoreModel(data: ArrayBuffer, options?: Live2DFactoryOptions): any;
-
-    /**
-     * Creates an InternalModel.
-     * @param coreModel - Core model that *must* belong to this runtime.
-     * @param settings - ModelSettings of this model.
-     * @param options - Options that will be passed to the InternalModel's constructor.
-     * @return Created InternalModel.
-     */
-    createInternalModel(
-        coreModel: any,
-        settings: ModelSettings,
-        options?: Live2DFactoryOptions,
-    ): InternalModel;
-
-    /**
-     * Creates a pose.
-     * @param coreModel - Core model that *must* belong to this runtime.
-     * @param data - Content of the pose file.
-     * @return Created pose.
-     */
-    createPose(coreModel: any, data: any): any;
-
-    /**
-     * Creates a physics.
-     * @param coreModel - Core model that *must* belong to this runtime.
-     * @param data - Content of the physics file.
-     * @return Created physics.
-     */
-    createPhysics(coreModel: any, data: any): any;
-}
-
-/**
  * Handles all the network load tasks.
  *
  * - Model creation: requested by {@link Live2DModel.from}.
@@ -144,7 +70,13 @@ export class Live2DFactory {
     /**
      * All registered runtimes, sorted by versions in descending order.
      */
-    static runtimes: Live2DRuntime[] = [];
+    static get runtimes(): Live2DRuntime[] {
+        return runtimeRegistry.runtimes;
+    }
+
+    static set runtimes(runtimes: Live2DRuntime[]) {
+        runtimeRegistry.runtimes = runtimes;
+    }
 
     static urlToJSON = urlToJSON;
     static jsonToSettings = jsonToSettings;
@@ -169,41 +101,14 @@ export class Live2DFactory {
         createInternalModel,
     ];
 
-    /**
-     * load tasks of each motion. The structure of each value in this map
-     * is the same as respective {@link MotionManager.definitions}.
-     */
-    static motionTasksMap = new WeakMap<
-        MotionManager,
-        Record<string, (Promise<any> | undefined)[]>
-    >();
-
-    /**
-     * Load tasks of each expression.
-     */
-    static expressionTasksMap = new WeakMap<ExpressionManager, (Promise<any> | undefined)[]>();
-
-    /**
-     * Registers a Live2DRuntime.
-     */
-    static registerRuntime(runtime: Live2DRuntime) {
-        Live2DFactory.runtimes.push(runtime);
-
-        // higher version as higher priority
-        Live2DFactory.runtimes.sort((a, b) => b.version - a.version);
+    /** Registers a runtime, giving higher versions priority. */
+    static registerRuntime(runtime: Live2DRuntime): void {
+        runtimeRegistry.register(runtime);
     }
 
-    /**
-     * Finds a runtime that matches given source.
-     * @param source - Either a settings JSON object or a ModelSettings instance.
-     * @return The Live2DRuntime, or undefined if not found.
-     */
-    static findRuntime(source: any): Live2DRuntime | undefined {
-        for (const runtime of Live2DFactory.runtimes) {
-            if (runtime.test(source)) {
-                return runtime;
-            }
-        }
+    /** Finds the runtime for a settings JSON object or ModelSettings instance. */
+    static findRuntime(source: unknown): Live2DRuntime | undefined {
+        return runtimeRegistry.find(source);
     }
 
     /**
@@ -266,171 +171,27 @@ export class Live2DFactory {
         }
     }
 
-    /**
-     * Loads a Motion and registers the task to {@link motionTasksMap}. The task will be automatically
-     * canceled when its owner - the MotionManager instance - has been destroyed.
-     * @param motionManager - MotionManager that owns this Motion.
-     * @param group - The motion group.
-     * @param index - Index in the motion group.
-     * @return Promise that resolves with the Motion, or with undefined if it can't be loaded.
-     */
-    static loadMotion<Motion, MotionSpec>(
-        motionManager: MotionManager<Motion, MotionSpec>,
-        group: string,
-        index: number,
-    ): Promise<Motion | undefined> {
-        // errors in this method are always handled
-        const handleError = (e: any) => motionManager.emit("motionLoadError", group, index, e);
+    /** Loads a motion, sharing pending work with the manager for the same group and index. */
+    static loadMotion = loadMotion;
+    /** Loads an expression, sharing pending work with the manager for the same index. */
+    static loadExpression = loadExpression;
+    static releaseTasks = releaseTasks;
 
-        try {
-            const definition = motionManager.definitions[group]?.[index];
-
-            if (!definition) {
-                return Promise.resolve(undefined);
-            }
-
-            if (!motionManager.listeners("destroy").includes(Live2DFactory.releaseTasks)) {
-                motionManager.once("destroy", Live2DFactory.releaseTasks);
-            }
-
-            let tasks = Live2DFactory.motionTasksMap.get(motionManager);
-
-            if (!tasks) {
-                tasks = {};
-                Live2DFactory.motionTasksMap.set(motionManager, tasks);
-            }
-
-            let taskGroup = tasks[group];
-
-            if (!taskGroup) {
-                taskGroup = [];
-                tasks[group] = taskGroup;
-            }
-
-            const path = motionManager.getMotionFile(definition);
-
-            taskGroup[index] ??= Live2DLoader.load({
-                url: path,
-                settings: motionManager.settings,
-                type: motionManager.motionDataType,
-                target: motionManager,
-            })
-                .then((data) => {
-                    const taskGroup = Live2DFactory.motionTasksMap.get(motionManager)?.[group];
-
-                    if (taskGroup) {
-                        delete taskGroup[index];
-                    }
-
-                    if (motionManager.destroyed) return;
-                    const motion = motionManager.createMotion(data, group, definition);
-
-                    motionManager.emit("motionLoaded", group, index, motion);
-
-                    return motion;
-                })
-                .catch((e) => {
-                    if (motionManager.destroyed) return;
-                    logger.warn(motionManager.tag, `Failed to load motion: ${path}\n`, e);
-                    handleError(e);
-                });
-
-            return taskGroup[index]!;
-        } catch (e) {
-            logger.warn(motionManager.tag, `Failed to load motion at "${group}"[${index}]\n`, e);
-            handleError(e);
-        }
-
-        return Promise.resolve(undefined);
+    /** Pending motion requests by manager, group and index. */
+    static get motionTasksMap() {
+        return animationTasks.motions;
     }
 
-    /**
-     * Loads an Expression and registers the task to {@link expressionTasksMap}. The task will be automatically
-     * canceled when its owner - the ExpressionManager instance - has been destroyed.
-     * @param expressionManager - ExpressionManager that owns this Expression.
-     * @param index - Index of the Expression.
-     * @return Promise that resolves with the Expression, or with undefined if it can't be loaded.
-     */
-    static loadExpression<Expression, ExpressionSpec>(
-        expressionManager: ExpressionManager<Expression, ExpressionSpec>,
-        index: number,
-    ): Promise<Expression | undefined> {
-        // errors in this method are always handled
-        const handleError = (e: any) => expressionManager.emit("expressionLoadError", index, e);
-
-        try {
-            const definition = expressionManager.definitions[index];
-
-            if (!definition) {
-                return Promise.resolve(undefined);
-            }
-
-            if (!expressionManager.listeners("destroy").includes(Live2DFactory.releaseTasks)) {
-                expressionManager.once("destroy", Live2DFactory.releaseTasks);
-            }
-
-            let tasks = Live2DFactory.expressionTasksMap.get(expressionManager);
-
-            if (!tasks) {
-                tasks = [];
-                Live2DFactory.expressionTasksMap.set(expressionManager, tasks);
-            }
-
-            const path = expressionManager.getExpressionFile(definition);
-
-            const runtime = Live2DFactory.findRuntime(expressionManager.settings);
-            const loadType = runtime?.expressionDataType ?? "json";
-
-            tasks[index] ??= Live2DLoader.load({
-                url: path,
-                settings: expressionManager.settings,
-                type: loadType,
-                target: expressionManager,
-            })
-                .then((data) => {
-                    const tasks = Live2DFactory.expressionTasksMap.get(expressionManager);
-
-                    if (tasks) {
-                        delete tasks[index];
-                    }
-
-                    if (expressionManager.destroyed) return;
-                    const expression = expressionManager.createExpression(data, definition);
-
-                    expressionManager.emit("expressionLoaded", index, expression);
-
-                    return expression;
-                })
-                .catch((e) => {
-                    if (expressionManager.destroyed) return;
-                    logger.warn(expressionManager.tag, `Failed to load expression: ${path}\n`, e);
-                    handleError(e);
-                });
-
-            return tasks[index]!;
-        } catch (e) {
-            logger.warn(expressionManager.tag, `Failed to load expression at [${index}]\n`, e);
-            handleError(e);
-        }
-
-        return Promise.resolve(undefined);
+    static set motionTasksMap(map: typeof animationTasks.motions) {
+        animationTasks.motions = map;
     }
 
-    static releaseTasks(this: MotionManager | ExpressionManager) {
-        if (this instanceof MotionManager) {
-            Live2DFactory.motionTasksMap.delete(this);
-        } else {
-            Live2DFactory.expressionTasksMap.delete(this);
-        }
+    /** Pending expression requests by manager and index. */
+    static get expressionTasksMap() {
+        return animationTasks.expressions;
+    }
+
+    static set expressionTasksMap(map: typeof animationTasks.expressions) {
+        animationTasks.expressions = map;
     }
 }
-
-MotionManager.prototype["_loadMotion"] = function (group, index) {
-    return Live2DFactory.loadMotion(this, group, index);
-};
-
-ExpressionManager.prototype["_loadExpression"] = function (index) {
-    return Live2DFactory.loadExpression(this, index);
-};
-
-ZipLoader["live2dFactory"] = Live2DFactory;

@@ -3,6 +3,7 @@ import { Cubism5ExpressionManager } from "@/cubism5/Cubism5ExpressionManager";
 import { Cubism5InternalModel } from "@/cubism5/Cubism5InternalModel";
 import { Cubism5ModelSettings } from "@/cubism5/Cubism5ModelSettings";
 import type { Cubism5ExpressionDefinition, Cubism5ModelJSON } from "@/cubism5/types";
+import { Live2DLoader } from "@/factory/Live2DLoader";
 import { CubismFramework } from "@cubism/live2dcubismframework";
 import { CubismExpressionMotionManager } from "@cubism/motion/cubismexpressionmotionmanager";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -318,6 +319,34 @@ describe("Cubism 5 expression selection", () => {
         vi.restoreAllMocks();
     });
 
+    it("shares the configured expression loader between the manager and the public factory", async () => {
+        const { Live2DFactory } = await import("@/factory/Live2DFactory");
+        await import("@/cubism5/factory");
+        const manager = createManager({ first: expression("First") });
+        manager.expressions[0] = undefined;
+        const onLoad = vi.fn();
+        manager.on("expressionLoaded", onLoad);
+        const load = vi
+            .spyOn(Live2DLoader, "load")
+            .mockResolvedValue(JSON.stringify(expression("First")));
+
+        const pending = manager.setExpression(0);
+        const task = Live2DFactory.loadExpression(manager, 0);
+        expect(load).toHaveBeenCalledExactlyOnceWith({
+            url: "first.exp3.json",
+            type: "text",
+            settings: manager.settings,
+            target: manager,
+        });
+        expect(Live2DFactory.expressionTasksMap.get(manager)?.[0]).toBe(task);
+        await expect(pending).resolves.toBe(true);
+        expect(await task).toBe(manager.currentExpression);
+        expect(onLoad).toHaveBeenCalledExactlyOnceWith(0, manager.currentExpression);
+        expect(Live2DFactory.expressionTasksMap.get(manager)?.[0]).toBeUndefined();
+        manager.destroy();
+        expect(Live2DFactory.expressionTasksMap.has(manager)).toBe(false);
+    });
+
     it("maps random candidate positions to expression indices", async () => {
         const manager = createManager({
             first: expression("First"),
@@ -342,12 +371,10 @@ describe("Cubism 5 expression selection", () => {
             second: expression("Second"),
         });
         const model = new TestModel({ First: 0, Second: 0 });
-        const secondExpression = manager.expressions[1];
-        const secondLoad = Promise.withResolvers<unknown>();
+        const secondLoad = Promise.withResolvers<ExpressionData>();
 
         manager.expressions[1] = undefined;
-        // _loadExpression is the loader seam that Live2DFactory installs on the prototype.
-        Object.assign(manager, { _loadExpression: () => secondLoad.promise });
+        vi.spyOn(Live2DLoader, "load").mockReturnValue(secondLoad.promise);
 
         expect(await manager.setExpression(0)).toBe(true);
 
@@ -355,7 +382,7 @@ describe("Cubism 5 expression selection", () => {
 
         expect(await manager.setExpression(0)).toBe(false);
 
-        secondLoad.resolve(secondExpression);
+        secondLoad.resolve(expression("Second"));
 
         expect(await pending).toBe(false);
         expect(manager.currentExpression).toBe(manager.expressions[0]);
@@ -375,7 +402,8 @@ describe("Cubism 5 expression selection", () => {
         });
 
         manager.expressions[1] = undefined;
-        Object.assign(manager, { _loadExpression: async () => undefined });
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.spyOn(Live2DLoader, "load").mockRejectedValue(new Error("unavailable"));
         vi.spyOn(Math, "random").mockReturnValue(0);
 
         expect(await manager.setExpression(0)).toBe(true);
@@ -391,16 +419,15 @@ describe("Cubism 5 expression selection", () => {
             first: expression("First"),
             second: expression("Second"),
         });
-        const secondExpression = manager.expressions[1];
-        const secondLoad = Promise.withResolvers<unknown>();
+        const secondLoad = Promise.withResolvers<ExpressionData>();
 
         manager.expressions[1] = undefined;
-        Object.assign(manager, { _loadExpression: () => secondLoad.promise });
+        vi.spyOn(Live2DLoader, "load").mockReturnValue(secondLoad.promise);
 
         const pending = manager.setExpression(1);
 
         manager.destroy();
-        secondLoad.resolve(secondExpression);
+        secondLoad.resolve(expression("Second"));
 
         await expect(pending).resolves.toBe(false);
         await expect(manager.setExpression(0)).resolves.toBe(false);

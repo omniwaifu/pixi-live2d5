@@ -1,0 +1,14 @@
+{
+    "extends": "./cubism/tsconfig.json",
+    "compilerOptions": {
+        "rootDir": "./cubism/src",
+        "outDir": "./build/cubism",
+        "emitDeclarationOnly": true,
+        "declarationMap": false,
+        "sourceMap": false,
+        "noEmitOnError": true,
+        "types": [],
+        "lib": ["esnext", "dom", "dom.iterable"]
+    },
+    "include": ["cubism/src/**/*.ts", "core/live2dcubismcore.d.ts"]
+}

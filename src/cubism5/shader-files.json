@@ -1,0 +1,15 @@
+{
+    "_fragShaderSrcAlphaBlend": "fragshadersrcalphablend.frag",
+    "_fragShaderSrcColorBlend": "fragshadersrccolorblend.frag",
+    "_fragShaderSrcCopy": "fragshadersrccopy.frag",
+    "_fragShaderSrcMaskInvertedPremultipliedAlpha": "fragshadersrcmaskinvertedpremultipliedalpha.frag",
+    "_fragShaderSrcMaskPremultipliedAlpha": "fragshadersrcmaskpremultipliedalpha.frag",
+    "_fragShaderSrcPremultipliedAlpha": "fragshadersrcpremultipliedalpha.frag",
+    "_fragShaderSrcBlend": "fragshadersrcpremultipliedalphablend.frag",
+    "_fragShaderSrcSetupMask": "fragshadersrcsetupmask.frag",
+    "_vertShaderSrc": "vertshadersrc.vert",
+    "_vertShaderSrcBlend": "vertshadersrcblend.vert",
+    "_vertShaderSrcCopy": "vertshadersrccopy.vert",
+    "_vertShaderSrcMasked": "vertshadersrcmasked.vert",
+    "_vertShaderSrcSetupMask": "vertshadersrcsetupmask.vert"
+}

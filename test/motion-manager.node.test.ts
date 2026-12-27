@@ -5,6 +5,7 @@ import { SoundManager } from "@/cubism-common/SoundManager";
 import { Cubism5ModelSettings } from "@/cubism5/Cubism5ModelSettings";
 import { Cubism5MotionManager } from "@/cubism5/Cubism5MotionManager";
 import type { Cubism5Group, Cubism5ModelJSON, Cubism5Motions } from "@/cubism5/types";
+import { Live2DLoader } from "@/factory/Live2DLoader";
 import { CubismFramework } from "@cubism/live2dcubismframework";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -95,7 +96,7 @@ const managers: Cubism5MotionManager[] = [];
 function createMotionManager(
     motions: Cubism5Motions,
     groups?: Cubism5Group[],
-    load: (group: string, index: number) => object | Promise<object> = () => motionJson(),
+    load: (url: string) => object | Promise<object> = () => motionJson(),
 ): Cubism5MotionManager {
     const settings = new Cubism5ModelSettings({
         url: "https://example.com/model/model3.json",
@@ -110,15 +111,7 @@ function createMotionManager(
         motionPreload: MotionPreloadStrategy.NONE,
     });
 
-    // _loadMotion is the loader seam that Live2DFactory installs on the prototype.
-    Object.assign(manager, {
-        _loadMotion: async (group: string, index: number) =>
-            manager.createMotion(
-                await load(group, index),
-                group,
-                manager.definitions[group]![index]!,
-            ),
-    });
+    vi.spyOn(Live2DLoader, "load").mockImplementation(async ({ url }) => load(url));
 
     managers.push(manager);
 
@@ -154,6 +147,46 @@ afterEach(() => {
 });
 
 describe("motion requests", () => {
+    it("shares an in-flight load without requiring factory initialization", async () => {
+        const manager = createMotionManager({ Normal: [{ File: "normal.motion3.json" }] });
+        const loaded = vi.fn();
+        manager.on("motionLoaded", loaded);
+        const [a, b] = await Promise.all([
+            manager.loadMotion("Normal", 0),
+            manager.loadMotion("Normal", 0),
+        ]);
+        expect(a).toBeDefined();
+        expect(a).toBe(b);
+        expect(loaded).toHaveBeenCalledOnce();
+        expect(Live2DLoader.load).toHaveBeenCalledOnce();
+    });
+
+    it("clears failed factory tasks and releases the manager's pending requests on destroy", async () => {
+        const { Live2DFactory } = await import("@/factory/Live2DFactory");
+        const manager = createMotionManager({ Normal: [{ File: "normal.motion3.json" }] });
+        const failure = new Error("unavailable");
+        const onError = vi.fn();
+        const onLoad = vi.fn();
+        manager.on("motionLoadError", onError).on("motionLoaded", onLoad);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.mocked(Live2DLoader.load).mockRejectedValueOnce(failure);
+
+        const first = Live2DFactory.loadMotion(manager, "Normal", 0);
+        expect(Live2DFactory.loadMotion(manager, "Normal", 0)).toBe(first);
+        await expect(first).resolves.toBeUndefined();
+        expect(onError).toHaveBeenCalledExactlyOnceWith("Normal", 0, failure);
+        expect(Live2DFactory.motionTasksMap.get(manager)?.Normal?.[0]).toBeUndefined();
+
+        const retry = manager.loadMotion("Normal", 0);
+        expect(Live2DLoader.load).toHaveBeenCalledTimes(2);
+        expect(Live2DFactory.motionTasksMap.get(manager)?.Normal?.[0]).toBeDefined();
+        manager.destroy();
+        expect(Live2DFactory.motionTasksMap.has(manager)).toBe(false);
+        await expect(retry).resolves.toBeUndefined();
+        expect(onLoad).not.toHaveBeenCalled();
+        expect(onError).toHaveBeenCalledOnce();
+    });
+
     it("rejects missing motions without blocking the next valid motion", async () => {
         const manager = createMotionManager({
             Idle: [{ File: "idle.motion3.json" }],
@@ -195,7 +228,7 @@ describe("motion requests", () => {
                 Normal: [{ File: "normal.motion3.json", Sound: "normal.wav" }],
             },
             undefined,
-            (group) => (group === "Normal" ? normalLoad.promise : motionJson()),
+            (url) => (url === "normal.motion3.json" ? normalLoad.promise : motionJson()),
         );
 
         const normal = manager.startMotion("Normal", 0, MotionPriority.NORMAL);
@@ -228,7 +261,7 @@ describe("motion audio ownership", () => {
                 ],
             },
             undefined,
-            (_group, index) => (index === 0 ? firstLoad.promise : motionJson()),
+            (url) => (url === "first.motion3.json" ? firstLoad.promise : motionJson()),
         );
 
         const first = manager.startMotion("Normal", 0, MotionPriority.NORMAL);

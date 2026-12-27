@@ -1,5 +1,6 @@
 import type { ModelSettings } from "@/cubism-common/ModelSettings";
 import type { MotionManagerOptions } from "@/cubism-common/MotionManager";
+import { loadExpression } from "@/factory/animation-loader";
 import { logger } from "@/utils";
 import { EventEmitter } from "pixi.js";
 import type { ExpressionManagerEvents } from "../types/events";
@@ -102,7 +103,7 @@ export abstract class ExpressionManager<
             return this.expressions[index] as Expression;
         }
 
-        const expression = await this._loadExpression(index);
+        const expression = await loadExpression(this, index);
 
         if (this.destroyed) {
             return undefined;
@@ -111,14 +112,6 @@ export abstract class ExpressionManager<
         this.expressions[index] = expression ?? null;
 
         return expression;
-    }
-
-    /**
-     * Loads the Expression. Will be implemented by Live2DFactory in order to avoid circular dependency.
-     * @ignore
-     */
-    private _loadExpression(index: number): Promise<Expression | undefined> {
-        throw new Error("Not implemented.");
     }
 
     /**

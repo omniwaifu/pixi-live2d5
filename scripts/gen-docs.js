@@ -14,7 +14,7 @@ function run(command, args) {
 }
 
 function main() {
-    run("mkdocs", ["build", "-f", "docs/mkdocs.yml"]);
+    run("mkdocs", ["build", "--strict", "-f", "docs/mkdocs.yml"]);
     run("typedoc", [
         "src/index.ts",
         "--readme",

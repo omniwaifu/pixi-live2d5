@@ -1,6 +1,7 @@
 {
     "compilerOptions": {
         "experimentalDecorators": true,
+        "allowJs": true,
         "declaration": true,
         "incremental": true,
         "target": "esnext",
@@ -17,7 +18,7 @@
         "baseUrl": ".",
         "paths": {
             "@/*": ["src/*"],
-            "@cubism/*": ["cubism/src/*"]
+            "@cubism/*": ["build/cubism/*"]
         },
         "types": ["node", "@vitest/browser-playwright"],
         "lib": ["esnext", "dom", "dom.iterable"]

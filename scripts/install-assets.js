@@ -1,6 +1,8 @@
+// @ts-check
 import fs from "node:fs";
 import { dirname } from "node:path";
 
+/** @param {string} path */
 function removeTemporaryFile(path) {
     try {
         fs.rmSync(path, { force: true });
@@ -9,7 +11,10 @@ function removeTemporaryFile(path) {
     }
 }
 
-// Stage beside each target so renames stay on the same filesystem.
+/**
+ * Stage beside each target so renames stay on the same filesystem.
+ * @param {{ outputFile: string, data: string | Uint8Array }[]} files
+ */
 export function installAssets(files) {
     const token = `${process.pid}-${Date.now()}`;
     const staged = files.map(({ outputFile, data }, index) => ({

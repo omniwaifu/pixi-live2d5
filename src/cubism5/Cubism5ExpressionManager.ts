@@ -2,6 +2,7 @@ import { config } from "@/config";
 import type { MotionManagerOptions } from "@/cubism-common";
 import { ExpressionManager } from "@/cubism-common/ExpressionManager";
 import type { Cubism5ModelSettings } from "@/cubism5/Cubism5ModelSettings";
+import type { CubismModel } from "@cubism/model/cubismmodel";
 import { CubismExpressionMotion } from "@cubism/motion/cubismexpressionmotion";
 import { CubismExpressionMotionManager } from "@cubism/motion/cubismexpressionmotionmanager";
 import { toCubismJsonBuffer } from "./serialization";
@@ -54,12 +55,12 @@ export class Cubism5ExpressionManager extends ExpressionManager<any, Cubism5Expr
         this.lastUpdateTimeSeconds = undefined;
     }
 
-    protected updateParameters(model: object, now: DOMHighResTimeStamp): boolean {
+    protected updateParameters(model: CubismModel, now: DOMHighResTimeStamp): boolean {
         const elapsedSeconds = Math.max(0, now - (this.lastUpdateTimeSeconds ?? now));
 
         this.lastUpdateTimeSeconds = now;
 
-        return this.queueManager.updateMotion(model as any, elapsedSeconds);
+        return this.queueManager.updateMotion(model, elapsedSeconds);
     }
 
     override destroy(): void {

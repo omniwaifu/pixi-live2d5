@@ -5,24 +5,16 @@ import {
 import { CubismWebGLOffscreenManager } from "@cubism/rendering/cubismoffscreenmanager";
 import {
     CubismShaderManager_WebGL,
+    CubismShaderSet,
     type CubismShader_WebGL,
 } from "@cubism/rendering/cubismshader_webgl";
+import shaderFiles from "./shader-files.json";
 
-export const CUBISM5_SHADER_FILES = [
-    "fragshadersrcalphablend.frag",
-    "fragshadersrccolorblend.frag",
-    "fragshadersrccopy.frag",
-    "fragshadersrcmaskinvertedpremultipliedalpha.frag",
-    "fragshadersrcmaskpremultipliedalpha.frag",
-    "fragshadersrcpremultipliedalpha.frag",
-    "fragshadersrcpremultipliedalphablend.frag",
-    "fragshadersrcsetupmask.frag",
-    "vertshadersrc.vert",
-    "vertshadersrcblend.vert",
-    "vertshadersrccopy.vert",
-    "vertshadersrcmasked.vert",
-    "vertshadersrcsetupmask.vert",
-] as const;
+type ShaderSourceField = Extract<keyof CubismShader_WebGL, `_${"vert" | "frag"}ShaderSrc${string}`>;
+export const CUBISM5_SHADER_FILES = Object.values(
+    shaderFiles satisfies Record<ShaderSourceField, string>,
+);
+const shaderFields = Object.keys(shaderFiles) as (keyof typeof shaderFiles)[];
 
 const SHADER_LOAD_TIMEOUT = 30_000;
 
@@ -59,36 +51,29 @@ export function normalizeCubism5ShaderPath(path: string): string {
     return path.endsWith("/") ? path : path + "/";
 }
 
-export async function verifyCubism5ShaderAssets(
-    shaderPath: string,
-    signal?: AbortSignal,
-): Promise<void> {
-    const normalizedPath = normalizeCubism5ShaderPath(shaderPath);
+async function fetchShaderSource(url: string, signal: AbortSignal): Promise<string> {
+    let response: Response;
 
-    await Promise.all(
-        CUBISM5_SHADER_FILES.map(async (file) => {
-            const url = normalizedPath + file;
-            let response: Response;
+    try {
+        response = await fetch(url, { signal });
+    } catch (cause) {
+        throw new Error(`Failed to fetch Cubism 5 shader ${url}.`, { cause });
+    }
 
-            try {
-                response = await fetch(url, { signal });
-            } catch (cause) {
-                throw new Error(`Failed to fetch Cubism 5 shader ${url}.`, { cause });
-            }
+    if (!response.ok) {
+        throw new Error(
+            `Failed to fetch Cubism 5 shader ${url}: HTTP ${response.status} ${response.statusText}.`,
+        );
+    }
 
-            if (!response.ok) {
-                throw new Error(
-                    `Failed to fetch Cubism 5 shader ${url}: HTTP ${response.status} ${response.statusText}.`,
-                );
-            }
+    const source = await response.text().catch((cause) => {
+        throw new Error(`Failed to read Cubism 5 shader ${url}.`, { cause });
+    });
 
-            const source = await response.text();
-
-            if (!source.trim()) {
-                throw new Error(`Cubism 5 shader ${url} was empty.`);
-            }
-        }),
-    );
+    if (!source.trim()) {
+        throw new Error(`Cubism 5 shader ${url} was empty.`);
+    }
+    return source;
 }
 
 /** Retains the shared R5 state for one model using a WebGL context. */
@@ -180,8 +165,7 @@ export function loadCubism5Shaders(
     };
     record.task = initializeSharedShaders(gl, shader, record).catch((error) => {
         if (shaderLoadRecords.get(shader) === record) {
-            // A failed compilation can leave R5's ready flags set and partially linked
-            // programs behind. A retry must use a fresh SDK shader object.
+            // A retry must not inherit partially linked programs from a failed attempt.
             retireShader(gl);
         }
         throw error;
@@ -191,65 +175,63 @@ export function loadCubism5Shaders(
     return observeSharedTask(record.task, isCurrent);
 }
 
-function initializeSharedShaders(
+async function initializeSharedShaders(
     gl: WebGL2RenderingContext,
     shader: CubismShader_WebGL,
     record: ShaderLoadRecord,
 ): Promise<void> {
-    return (async () => {
-        const deadline = performance.now() + SHADER_LOAD_TIMEOUT;
-        const { controller } = record;
-        const timeout = setTimeout(() => controller.abort(), SHADER_LOAD_TIMEOUT);
+    const deadline = performance.now() + SHADER_LOAD_TIMEOUT;
+    const { controller, path } = record;
+    const timeout = setTimeout(() => controller.abort(), SHADER_LOAD_TIMEOUT);
+    shader._isShaderLoading = true;
+    shader._isShaderLoaded = false;
+
+    try {
+        const sources = await Promise.all(
+            shaderFields.map(async (field) => {
+                const source = await fetchShaderSource(
+                    path + shaderFiles[field],
+                    controller.signal,
+                );
+                return [field, source] as const;
+            }),
+        );
+        assertSharedRecord(shader, record);
+
+        if (controller.signal.aborted || performance.now() >= deadline) {
+            throw shaderTimeoutError(path);
+        }
+        if (gl.isContextLost()) {
+            throw new Error("The WebGL 2 context was lost while Cubism 5 shaders were loading.");
+        }
+
+        // R5's generateShaders() fetches its own sources and swallows load errors.
+        // Give its registration methods the checked sources and the same program slots.
+        shader.setShaderPath(path);
+        for (const [field, source] of sources) shader[field] = source;
+        shader._shaderSets = Array.from(
+            { length: shader._shaderCount },
+            () => new CubismShaderSet(),
+        );
 
         try {
-            await verifyCubism5ShaderAssets(record.path, controller.signal);
-            assertSharedRecord(shader, record);
-
-            if (controller.signal.aborted || performance.now() >= deadline) {
-                throw shaderTimeoutError(record.path);
-            }
-
-            shader.setShaderPath(record.path);
-            shader.generateShaders();
-
-            while (true) {
-                // R5 mutates the shader asynchronously. Leave its arrays intact until
-                // it finishes, even if the last owner disappeared during compilation.
-                if (!record.valid && !shader._isShaderLoading) {
-                    releasePrograms(shader);
-                    throw new Cubism5ShaderLoadCancelledError();
-                }
-
-                if (gl.isContextLost()) {
-                    throw new Error(
-                        "The WebGL 2 context was lost while Cubism 5 shaders were loading.",
-                    );
-                }
-
-                if (!shader._isShaderLoading && shader._isShaderLoaded) {
-                    validateShaderPrograms(gl, shader);
-                    return;
-                }
-
-                if (!shader._isShaderLoading && !shader._isShaderLoaded) {
-                    throw new Error("Cubism 5 shader compilation stopped before completion.");
-                }
-
-                if (performance.now() >= deadline) {
-                    throw shaderTimeoutError(record.path);
-                }
-
-                await new Promise((resolve) => setTimeout(resolve, 16));
-            }
+            shader.registerShader();
+            shader.registerBlendShader();
+            validateShaderPrograms(gl, shader);
         } catch (cause) {
-            if (!record.valid) throw new Cubism5ShaderLoadCancelledError();
-            if (controller.signal.aborted) throw shaderTimeoutError(record.path);
-            throw cause;
-        } finally {
-            controller.abort();
-            clearTimeout(timeout);
+            const detail = cause instanceof Error ? cause.message : String(cause);
+            throw new Error(`Cubism 5 shader compilation or linking failed: ${detail}`, { cause });
         }
-    })();
+
+        shader._isShaderLoaded = true;
+    } catch (cause) {
+        if (!record.valid) throw new Cubism5ShaderLoadCancelledError();
+        if (controller.signal.aborted) throw shaderTimeoutError(path);
+        throw cause;
+    } finally {
+        shader._isShaderLoading = false;
+        clearTimeout(timeout);
+    }
 }
 
 function observeSharedTask(task: Promise<void>, isCurrent: () => boolean): Promise<void> {
@@ -316,8 +298,6 @@ registerWebGLContextLifecycleListener({
     },
 });
 
-// Framework 5-r.5 exposes no Promise or error result for loadShaders(). Keep all read-only
-// compatibility inspection of its public-but-underscore readiness fields isolated here.
 function validateShaderPrograms(gl: WebGL2RenderingContext, shader: CubismShader_WebGL): void {
     if (!shader._shaderSets.length) {
         throw new Error("Cubism 5 reported shader readiness without creating shader programs.");
@@ -384,7 +364,7 @@ function retireShader(gl: WebGL2RenderingContext): void {
     // Pinned R5 has no per-context deletion method. Isolate the only access to
     // its private strong map here. Deleting the singleton would break other canvases.
     manager["_shaderMap"].delete(gl);
-    if (!shader._isShaderLoading) releasePrograms(shader);
+    releasePrograms(shader);
 }
 
 function releasePrograms(shader: CubismShader_WebGL): void {

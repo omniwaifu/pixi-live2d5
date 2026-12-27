@@ -4,10 +4,10 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vite";
-import packageJson from "./package.json";
+import packageJson from "./package.json" with { type: "json" };
 
-const cubismSubmodule = path.resolve(__dirname, "cubism");
-const cubismCore = path.resolve(__dirname, "core/live2dcubismcore.js");
+const cubismSubmodule = path.resolve(import.meta.dirname, "cubism");
+const cubismCore = path.resolve(import.meta.dirname, "core/live2dcubismcore.js");
 
 if (!existsSync(cubismSubmodule) || !existsSync(path.resolve(cubismSubmodule, "package.json"))) {
     throw new Error(
@@ -33,8 +33,8 @@ export default defineConfig(({ command, mode }) => {
         },
         resolve: {
             alias: {
-                "@": path.resolve(__dirname, "src"),
-                "@cubism": path.resolve(__dirname, "cubism/src"),
+                "@": path.resolve(import.meta.dirname, "src"),
+                "@cubism": path.resolve(import.meta.dirname, "cubism/src"),
             },
         },
         server: {
@@ -59,7 +59,7 @@ export default defineConfig(({ command, mode }) => {
 
                         if (id.startsWith("@pixi/")) {
                             const packageJsonPath = path.resolve(
-                                __dirname,
+                                import.meta.dirname,
                                 `./node_modules/${id}/package.json`,
                             );
                             const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf-8"));

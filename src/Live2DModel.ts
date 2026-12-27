@@ -8,11 +8,13 @@ import {
     Point,
     ViewContainer,
     type DestroyOptions,
+    type EventEmitter,
     type Renderer,
     type Texture,
     type Ticker,
 } from "pixi.js";
 import { Automator, type AutomatorOptions } from "./Automator";
+import type { Live2DModelEventMap, Live2DModelEventMethods } from "./types/events";
 import type { JSONObject } from "./types/helpers";
 import { logger } from "./utils";
 import {
@@ -46,6 +48,15 @@ export type Live2DConstructor = { new (options?: Live2DModelOptions): Live2DMode
  * Emits the Live2D model event set.
  */
 export class Live2DModel<IM extends InternalModel = InternalModel> extends ViewContainer {
+    // ViewContainer doesn't expose an event-map type parameter. Only refine its types here.
+    declare on: Live2DModelEventMethods<this, IM>["on"];
+    declare once: Live2DModelEventMethods<this, IM>["on"];
+    declare addListener: Live2DModelEventMethods<this, IM>["on"];
+    declare off: Live2DModelEventMethods<this, IM>["off"];
+    declare removeListener: Live2DModelEventMethods<this, IM>["off"];
+    declare emit: EventEmitter<Live2DModelEventMap<IM>>["emit"];
+    declare listeners: EventEmitter<Live2DModelEventMap<IM>>["listeners"];
+
     /** @internal */
     override readonly renderPipeId = "customRender";
     /** @internal */
